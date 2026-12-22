@@ -407,6 +407,8 @@ class _GameScreenState extends State<GameScreen> {
                       triggeredByVoice: _ctrl.embaixoTriggeredByVoice,
                       heardTranscript: _ctrl.embaixoHeardTranscript,
                       canUndo: _ctrl.canUndoEmbaixo,
+                      isRevealed: _ctrl.phase == TurnPhase.revealed &&
+                          !_ctrl.showingPreFlipEmbaixo,
                       onUndo: () {
                         HapticFeedback.lightImpact();
                         _ctrl.undoEmbaixo(wasFalsePositive: true);
@@ -642,8 +644,9 @@ class _TabletopArea extends StatelessWidget {
     }
 
     if (phase == TurnPhase.revealed) {
-      final canToggleKeep =
-          controller.isHumanTurn && controller.rollNumber < 3;
+      final canToggleKeep = controller.isHumanTurn &&
+          controller.rollNumber < 3 &&
+          !controller.showingPreFlipEmbaixo;
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -657,6 +660,7 @@ class _TabletopArea extends StatelessWidget {
                   die: die,
                   size: 54,
                   interactive: canToggleKeep,
+                  showPreFlipFace: controller.showingPreFlipEmbaixo,
                   onTap: () {
                     HapticFeedback.selectionClick();
                     controller.toggleKeepDie(die.id);

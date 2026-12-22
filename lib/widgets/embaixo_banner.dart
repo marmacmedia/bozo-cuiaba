@@ -12,17 +12,27 @@ class EmbaixoAlertBanner extends StatelessWidget {
     required this.heardTranscript,
     required this.canUndo,
     required this.onUndo,
+    this.isRevealed = false,
     this.onSwitchToManualOnly,
   });
 
   final bool triggeredByVoice;
   final String? heardTranscript;
   final bool canUndo;
+  final bool isRevealed;
   final VoidCallback onUndo;
   final VoidCallback? onSwitchToManualOnly;
 
   @override
   Widget build(BuildContext context) {
+    final String headline = isRevealed
+        ? (triggeredByVoice
+            ? 'Voz pediu "EMBAIXO" — dados já virados!'
+            : 'EMBAIXO aplicado — dados já virados!')
+        : (triggeredByVoice
+            ? 'Voz detectou "EMBAIXO!"'
+            : 'EMBAIXO ativado (valerá a face de baixo)');
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -48,9 +58,7 @@ class EmbaixoAlertBanner extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  triggeredByVoice
-                      ? 'Voz detectou "EMBAIXO!"'
-                      : 'EMBAIXO ativado (face de baixo)',
+                  headline,
                   style: PenTheme.handwriting(
                     size: 16,
                     weight: FontWeight.w700,

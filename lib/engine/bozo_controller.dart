@@ -47,6 +47,7 @@ class BozoController extends ChangeNotifier {
   bool _embaixoActive = false;
   bool _embaixoTriggeredByVoice = false;
   String? _embaixoHeardTranscript;
+  bool _showingPreFlipEmbaixo = false;
   bool _voiceListening = false;
   String? _liveVoiceTranscript;
   int _falseEmbaixoDismissCount = 0;
@@ -58,6 +59,7 @@ class BozoController extends ChangeNotifier {
   String _statusMessage = 'Segure para sacudir o copo';
   DateTime? _shakeStartedAt;
   Timer? _autoStopShakeTimer;
+  Timer? _embaixoFlipTimer;
   Timer? _botTimer;
   bool _disposed = false;
 
@@ -73,6 +75,7 @@ class BozoController extends ChangeNotifier {
   bool get embaixoActive => _embaixoActive;
   bool get embaixoTriggeredByVoice => _embaixoTriggeredByVoice;
   String? get embaixoHeardTranscript => _embaixoHeardTranscript;
+  bool get showingPreFlipEmbaixo => _showingPreFlipEmbaixo;
   bool get voiceListening => _voiceListening;
   String? get liveVoiceTranscript => _liveVoiceTranscript;
   int get falseEmbaixoDismissCount => _falseEmbaixoDismissCount;
@@ -85,6 +88,7 @@ class BozoController extends ChangeNotifier {
   bool get isHumanTurn => !currentPlayer.isBot && _phase != TurnPhase.gameOver;
 
   bool get canShakeMore =>
+      !_showingPreFlipEmbaixo &&
       _rollNumber < BozoRules.maxRollsPerTurn &&
       (_phase == TurnPhase.readyToShake || _phase == TurnPhase.revealed) &&
       unkeptDiceCount > 0;
@@ -97,11 +101,12 @@ class BozoController extends ChangeNotifier {
   /// True if the currently revealed 1st roll is a General de boca!
   bool get isCurrentRollGeneralDeBoca =>
       _phase == TurnPhase.revealed &&
+      !_showingPreFlipEmbaixo &&
       BozoRules.isGeneralDeBoca(activeFaces, rollNumber: _rollNumber);
 
   /// Potential scores for the current player's open cells when dice are revealed.
   Map<BozoCategory, int> get currentScorePreviews {
-    if (_phase != TurnPhase.revealed) return const {};
+    if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return const {};
     return BozoRules.previewOpenScores(
       currentPlayer,
       activeFaces,
@@ -128,11 +133,13 @@ class BozoController extends ChangeNotifier {
   }
 
   void _resetDiceForNewTurn() {
+    _embaixoFlipTimer?.cancel();
     _rollNumber = 0;
     _phase = TurnPhase.readyToShake;
     _embaixoActive = false;
     _embaixoTriggeredByVoice = false;
     _embaixoHeardTranscript = null;
+    _showingPreFlipEmbaixo = false;
     _liveVoiceTranscript = null;
     _dice = List.generate(
       5,
@@ -158,18 +165,28 @@ class BozoController extends ChangeNotifier {
 
   void _beginShakeInternal() {
     _autoStopShakeTimer?.cancel();
+    _embaixoFlipTimer?.cancel();
     _phase = TurnPhase.shaking;
     _shakeStartedAt = DateTime.now();
+
+    // Bake any previously kept Embaixo dice into their locked activeFace so
+    // future rolls (and future undoEmbaixo calls) never alter them.
+    _dice = _dice
+        .map((d) => d.kept
+            ? d.copyWith(topFace: d.activeFace, rolledWithEmbaixo: false)
+            : d)
+        .toList();
 
     // Reset Embaixo for this new throw (only applies to dice currently inside cup)
     _embaixoActive = false;
     _embaixoTriggeredByVoice = false;
     _embaixoHeardTranscript = null;
+    _showingPreFlipEmbaixo = false;
     _liveVoiceTranscript = null;
 
     _statusMessage = _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton
-        ? 'Sacudindo... grite "Embaixo!" ou solte para virar'
-        : 'Sacudindo... toque em "Embaixo" ou solte para virar';
+        ? 'Sacudindo... grite "Embaixo!" ou toque em Virar Copo'
+        : 'Sacudindo... toque em "Embaixo" ou em Virar Copo';
 
     _sound.startCupShakeLoop();
 
@@ -261,6 +278,9 @@ class BozoController extends ChangeNotifier {
       return;
     }
 
+    _embaixoFlipTimer?.cancel();
+    _showingPreFlipEmbaixo = false;
+
     if (wasFalsePositive && _embaixoTriggeredByVoice) {
       _falseEmbaixoDismissCount += 1;
     }
@@ -269,14 +289,17 @@ class BozoController extends ChangeNotifier {
     _embaixoTriggeredByVoice = false;
     _embaixoHeardTranscript = null;
 
-    // Revert unkept dice from this roll back to their normal top faces!
+    // Revert ALL dice rolled under Embaixo on this roll (even if already tapped
+    // as kept on this roll), without touching dice kept from previous rolls.
     _dice = _dice
-        .map((d) => d.kept ? d : d.copyWith(rolledWithEmbaixo: false))
+        .map((d) =>
+            d.rolledWithEmbaixo ? d.copyWith(rolledWithEmbaixo: false) : d)
         .toList();
 
     if (_phase == TurnPhase.revealed) {
+      _sound.playDiceReveal();
       _statusMessage =
-          'Embaixo cancelado! Mostrando as faces normais de cima.';
+          'Embaixo cancelado! Dados desvirados para as faces normais de cima.';
     } else if (_phase == TurnPhase.cupDown) {
       _statusMessage =
           'Embaixo cancelado! Toque no copo para levantar normalmente.';
@@ -290,6 +313,7 @@ class BozoController extends ChangeNotifier {
   void liftCup() {
     if (_phase != TurnPhase.cupDown) return;
     _stopVoiceListening();
+    _embaixoFlipTimer?.cancel();
     _sound.playDiceReveal();
 
     // Ensure unkept dice reflect final _embaixoActive state
@@ -299,38 +323,58 @@ class BozoController extends ChangeNotifier {
 
     _phase = TurnPhase.revealed;
 
+    if (_embaixoActive) {
+      // Briefly show the landed top faces first, then visibly flip 180° to
+      // the bottom faces so the player sees each die turning over!
+      _showingPreFlipEmbaixo = true;
+      _statusMessage = 'EMBAIXO! Virando os dados para a face de baixo...';
+      notifyListeners();
+
+      _embaixoFlipTimer = Timer(const Duration(milliseconds: 650), () {
+        if (_disposed || _phase != TurnPhase.revealed || !_embaixoActive) {
+          return;
+        }
+        _showingPreFlipEmbaixo = false;
+        _sound.playDiceReveal();
+        _updateRevealedStatusMessage();
+        notifyListeners();
+      });
+      return;
+    }
+
+    _showingPreFlipEmbaixo = false;
+    _updateRevealedStatusMessage();
+    notifyListeners();
+  }
+
+  void _updateRevealedStatusMessage() {
     if (isCurrentRollGeneralDeBoca) {
       _sound.playVictory();
       _statusMessage =
           'GENERAL DE BOCA!! ${currentPlayer.name} fez 5 iguais de primeira!';
     } else if (_rollNumber >= BozoRules.maxRollsPerTurn) {
-      _statusMessage = '3ª jogada! Escolha uma casa na tabela para marcar.';
+      _statusMessage = _embaixoActive
+          ? 'Dados já virados (Embaixo)! 3ª jogada — marque na tabela.'
+          : '3ª jogada! Escolha uma casa na tabela para marcar.';
     } else {
-      _statusMessage =
-          'Jogada $_rollNumber/3: separe dados para guardar ou marque na tabela.';
+      _statusMessage = _embaixoActive
+          ? 'Dados já virados (Embaixo)! Os valores na tela já são os válidos.'
+          : 'Jogada $_rollNumber/3: separe dados para guardar ou marque na tabela.';
     }
-    notifyListeners();
   }
 
   /// Toggles whether a revealed die is kept on the table or returned to the cup
   /// for the next throw.
   void toggleKeepDie(int dieId) {
     if (!isHumanTurn) return;
-    if (_phase != TurnPhase.revealed) return;
+    if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return;
     if (_rollNumber >= BozoRules.maxRollsPerTurn) return;
 
     _dice = _dice.map((d) {
       if (d.id != dieId) return d;
-      // When keeping a die that came out via Embaixo, lock its active face into topFace
-      // so future rolls never confuse its orientation.
-      if (!d.kept) {
-        return d.copyWith(
-          topFace: d.activeFace,
-          rolledWithEmbaixo: false,
-          kept: true,
-        );
-      }
-      return d.copyWith(kept: false);
+      // Preserve topFace & rolledWithEmbaixo until the next shake starts so
+      // undoEmbaixo can still cleanly revert kept dice from this roll.
+      return d.copyWith(kept: !d.kept);
     }).toList();
     notifyListeners();
   }
@@ -359,7 +403,7 @@ class BozoController extends ChangeNotifier {
   /// Records the current dice result into [category] for the active player.
   /// If points == 0, marks the cell as scratched ("X").
   void scoreCategory(BozoCategory category) {
-    if (_phase != TurnPhase.revealed) return;
+    if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return;
     final player = currentPlayer;
     if (player.isFilled(category)) return;
 
@@ -433,6 +477,7 @@ class BozoController extends ChangeNotifier {
   void restartMatch() {
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _embaixoFlipTimer?.cancel();
     _sound.stopCupShakeLoop();
     _stopVoiceListening();
 
@@ -533,20 +578,19 @@ class BozoController extends ChangeNotifier {
   void _scheduleBotLiftCup() {
     _botTimer = Timer(const Duration(milliseconds: 650), () {
       if (_disposed || _phase != TurnPhase.cupDown) return;
+      final hadEmbaixo = _embaixoActive;
       liftCup();
 
-      if (isCurrentRollGeneralDeBoca) {
-        _botTimer = Timer(const Duration(milliseconds: 1100), () {
-          if (_disposed) return;
-          claimGeneralDeBocaVictory();
-        });
-        return;
-      }
-
-      _botTimer = Timer(const Duration(milliseconds: 950), () {
+      final waitMs = hadEmbaixo ? 1650 : 950;
+      _botTimer = Timer(Duration(milliseconds: waitMs), () {
         if (_disposed || _phase != TurnPhase.revealed || !currentPlayer.isBot) {
           return;
         }
+        if (isCurrentRollGeneralDeBoca) {
+          claimGeneralDeBocaVictory();
+          return;
+        }
+
         final decision = _bot.decide(
           bot: currentPlayer,
           dice: _dice,
@@ -580,6 +624,7 @@ class BozoController extends ChangeNotifier {
     _disposed = true;
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _embaixoFlipTimer?.cancel();
     _sound.dispose();
     _voice.dispose();
     super.dispose();

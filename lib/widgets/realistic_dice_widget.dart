@@ -6,7 +6,7 @@ import '../models/bozo_models.dart';
 import '../theme/pen_theme.dart';
 
 /// Photorealistic 3D-shaded ivory/resin Bozó die with recessed glossy pips,
-/// contact shadow, 3D flip animation on face change / "Embaixo" inversion,
+/// contact shadow, genuine 180-degree 3D flip animation for "Embaixo",
 /// and subtle blue-pen lock indicator when kept on the table.
 class RealisticDieWidget extends StatelessWidget {
   const RealisticDieWidget({
@@ -14,17 +14,24 @@ class RealisticDieWidget extends StatelessWidget {
     required this.die,
     this.size = 58,
     this.interactive = true,
+    this.showPreFlipFace = false,
     this.onTap,
   });
 
   final DieState die;
   final double size;
   final bool interactive;
+
+  /// When true on an Embaixo die, displays the landed [topFace] briefly right
+  /// after lifting the cup before visibly flipping 180° to [activeFace].
+  final bool showPreFlipFace;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final face = die.activeFace;
+    final bool isFlippedNow = die.rolledWithEmbaixo && !showPreFlipFace;
+    final int displayedFace = isFlippedNow ? die.activeFace : die.topFace;
+    final int beforeFace = die.topFace;
 
     return GestureDetector(
       onTap: interactive ? onTap : null,
@@ -38,16 +45,30 @@ class RealisticDieWidget extends StatelessWidget {
               ..translateByDouble(0.0, die.kept ? -6.0 : 0.0, 0.0, 1.0)
               ..rotateZ(die.kept ? 0.0 : die.tiltRadians),
             child: TweenAnimationBuilder<double>(
-              key: ValueKey('${die.id}_${die.rolledWithEmbaixo}_$face'),
-              tween: Tween(begin: 0.0, end: 1.0),
-              duration: const Duration(milliseconds: 340),
-              curve: Curves.easeOutBack,
-              builder: (context, t, _) {
-                final angle = (1.0 - t.clamp(0.0, 1.0)) * pi * 0.45;
+              // Smoothly animates 0 -> pi (180° flip!) when transitioning to Embaixo,
+              // and pi -> 0 if the user taps "Não pedi" to undo Embaixo.
+              tween: Tween<double>(
+                end: isFlippedNow ? pi : 0.0,
+              ),
+              duration: const Duration(milliseconds: 480),
+              curve: Curves.easeInOutCubic,
+              builder: (context, angle, _) {
+                final bool pastMidpoint = angle > (pi / 2);
+                // Switch the painted face right at the 90° edge-on midpoint!
+                final int faceToPaint = pastMidpoint
+                    ? (7 - beforeFace)
+                    : beforeFace;
+                // Keep the back face upright (unmirrored) once rotated past 90°
+                final double visualAngle =
+                    pastMidpoint ? (angle - pi) : angle;
+                final double liftScale =
+                    1.0 + 0.14 * sin(angle.clamp(0.0, pi));
+
                 final matrix = Matrix4.identity()
-                  ..setEntry(3, 2, 0.0025)
-                  ..rotateX(die.rolledWithEmbaixo ? angle : -angle * 0.5)
-                  ..rotateY(angle * 0.45);
+                  ..setEntry(3, 2, 0.003)
+                  ..rotateX(visualAngle)
+                  ..scaleByDouble(liftScale, liftScale, 1.0, 1.0);
+
                 return Transform(
                   alignment: Alignment.center,
                   transform: matrix,
@@ -57,7 +78,6 @@ class RealisticDieWidget extends StatelessWidget {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(size * 0.21),
                       boxShadow: [
-                        // Deep tabletop contact shadow
                         BoxShadow(
                           color: Colors.black.withValues(
                             alpha: die.kept ? 0.26 : 0.22,
@@ -65,7 +85,6 @@ class RealisticDieWidget extends StatelessWidget {
                           blurRadius: die.kept ? 12 : 7,
                           offset: Offset(2, die.kept ? 8 : 5),
                         ),
-                        // Blue-pen halo when kept on the table
                         if (die.kept)
                           BoxShadow(
                             color: PenTheme.inkBlue.withValues(alpha: 0.35),
@@ -77,8 +96,8 @@ class RealisticDieWidget extends StatelessWidget {
                     child: CustomPaint(
                       size: Size.square(size),
                       painter: _RealisticDieFacePainter(
-                        face: face,
-                        isEmbaixo: die.rolledWithEmbaixo,
+                        face: die.rolledWithEmbaixo ? faceToPaint : displayedFace,
+                        isEmbaixo: pastMidpoint && die.rolledWithEmbaixo,
                       ),
                     ),
                   ),
@@ -89,31 +108,48 @@ class RealisticDieWidget extends StatelessWidget {
           const SizedBox(height: 5),
           SizedBox(
             height: 16,
-            child: die.kept
-                ? Text(
-                    'guardado',
-                    style: PenTheme.handwriting(
-                      size: 12,
-                      weight: FontWeight.w700,
-                      color: PenTheme.inkBlue,
-                      height: 1.0,
-                    ),
-                  )
-                : die.rolledWithEmbaixo
-                    ? Text(
-                        'embaixo',
-                        style: PenTheme.handwriting(
-                          size: 12,
-                          weight: FontWeight.w700,
-                          color: PenTheme.inkGold,
-                          height: 1.0,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+            child: _buildCaption(isFlippedNow),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildCaption(bool isFlippedNow) {
+    if (die.kept) {
+      return Text(
+        'guardado',
+        style: PenTheme.handwriting(
+          size: 12,
+          weight: FontWeight.w700,
+          color: PenTheme.inkBlue,
+          height: 1.0,
+        ),
+      );
+    }
+    if (die.rolledWithEmbaixo && showPreFlipFace) {
+      return Text(
+        'virando...',
+        style: PenTheme.handwriting(
+          size: 12,
+          weight: FontWeight.w700,
+          color: PenTheme.inkGold,
+          height: 1.0,
+        ),
+      );
+    }
+    if (isFlippedNow) {
+      return Text(
+        'era ${die.topFace} ↻ ${die.activeFace}',
+        style: PenTheme.handwriting(
+          size: 12,
+          weight: FontWeight.w700,
+          color: PenTheme.inkGold,
+          height: 1.0,
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 }
 
@@ -183,8 +219,8 @@ class _RealisticDieFacePainter extends CustomPainter {
     if (isEmbaixo) {
       final rimPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..color = PenTheme.inkGold.withValues(alpha: 0.55);
+        ..strokeWidth = 1.8
+        ..color = PenTheme.inkGold.withValues(alpha: 0.65);
       canvas.drawRRect(rrect.deflate(1.2), rimPaint);
     }
 

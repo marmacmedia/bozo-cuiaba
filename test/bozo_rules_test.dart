@@ -137,6 +137,92 @@ void main() {
       expect(ctrl.activeFaces, [1, 1, 1, 1, 1]);
     });
 
+    test('Embaixo roll 1 with three 3s flips to three 4s and scores 12 in Quadra after 3 rolls',
+        () async {
+      // Roll 1 raw topFaces (0-indexed nextInt + 1): [3, 3, 3, 1, 6]
+      // Under Embaixo, those flip to activeFaces:    [4, 4, 4, 6, 1]
+      // Roll 2 (2 dice): [2, 5] -> no 4s
+      // Roll 3 (2 dice): [1, 6] -> no 4s
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([2, 2, 2, 0, 5, 1, 4, 0, 5]),
+      );
+      addTearDown(ctrl.dispose);
+
+      // Roll 1 with Embaixo
+      ctrl.startShaking();
+      ctrl.triggerEmbaixo(fromVoice: false);
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+
+      // Immediately after liftCup, UI shows pre-flip top faces briefly
+      expect(ctrl.showingPreFlipEmbaixo, isTrue);
+      expect(ctrl.dice.map((d) => d.topFace).toList(), [3, 3, 3, 1, 6]);
+
+      // Wait for the visible 180° flip to complete
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(ctrl.showingPreFlipEmbaixo, isFalse);
+      expect(ctrl.activeFaces, [4, 4, 4, 6, 1]);
+      expect(ctrl.currentScorePreviews[BozoCategory.quadra], 12);
+
+      // Keep the three flipped Quadras (ids 0, 1, 2)
+      ctrl.toggleKeepDie(0);
+      ctrl.toggleKeepDie(1);
+      ctrl.toggleKeepDie(2);
+
+      // Roll 2 (normal, no 4s)
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+      expect(ctrl.activeFaces, [4, 4, 4, 2, 5]);
+
+      // Roll 3 (normal, no 4s)
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+      expect(ctrl.activeFaces, [4, 4, 4, 1, 6]);
+      expect(ctrl.currentScorePreviews[BozoCategory.quadra], 12);
+
+      // Score Quadra -> earns 12 points (not 0!)
+      ctrl.scoreCategory(BozoCategory.quadra);
+      expect(ctrl.players[0].scores[BozoCategory.quadra]?.points, 12);
+      expect(ctrl.players[0].scores[BozoCategory.quadra]?.scratched, isFalse);
+    });
+
+    test('undoEmbaixo reverts even dice kept on the same Embaixo roll', () async {
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([2, 2, 2, 0, 5]), // topFaces: [3, 3, 3, 1, 6]
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.startShaking();
+      ctrl.simulateVoiceTranscript('embaixo');
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+
+      expect(ctrl.activeFaces, [4, 4, 4, 6, 1]);
+      ctrl.toggleKeepDie(0);
+      ctrl.toggleKeepDie(1);
+
+      // Undo Embaixo -> kept dice from this roll also revert to topFace (3s)
+      ctrl.undoEmbaixo(wasFalsePositive: true);
+      expect(ctrl.activeFaces, [3, 3, 3, 1, 6]);
+    });
+
     test('General de boca wins match immediately', () {
       final ctrl = BozoController(
         players: [
