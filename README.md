@@ -24,11 +24,15 @@ A tabela `#` de cada jogador traz a inicial marcada acima da grade e as 10 casas
   - Aviso imediato com botão rápido **"Não pedi"** para desfazer o pedido (tanto antes de levantar o copo quanto após revelar, antes de anotar).
   - Botão de um toque no topo para alternar para **Apenas Botão Manual (sem microfone)** e opção de **Filtro rigoroso contra ruído** nas configurações.
 
-## Como rodar e compilar
+## Baixar o APK direto no celular (sem PC)
+
+A cada atualização na branch `main`, o **GitHub Actions** (`.github/workflows/build_android_apk.yml`) roda `flutter analyze`, `flutter test`, compila o `app-release.apk` e publica automaticamente o arquivo `bozo-cuiaba.apk` em **Releases** (e também nos **Artifacts** da aba **Actions**).
+
+## Como rodar e compilar localmente
 
 ```bash
 flutter pub get
 flutter test
-flutter run                # Android ou iOS conectado
+flutter run                 # Android ou iOS conectado
 flutter build apk --release # Gera APK Android
 ```

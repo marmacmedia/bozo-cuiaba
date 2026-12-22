@@ -1,0 +1,75 @@
+name: Build Bozó Cuiabá APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build-apk:
+    name: Testar e Gerar APK Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configurar Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Instalar dependências
+        run: flutter pub get
+
+      - name: Analisar código (flutter analyze)
+        run: flutter analyze
+
+      - name: Executar testes (flutter test)
+        run: flutter test
+
+      - name: Compilar APK Release (Android)
+        run: flutter build apk --release
+
+      - name: Preparar arquivo APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk bozo-cuiaba.apk
+
+      - name: Publicar Artifact do APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bozo-cuiaba-apk
+          path: bozo-cuiaba.apk
+          retention-days: 30
+
+      - name: Publicar APK para download direto em Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            gh release view "$TAG" >/dev/null 2>&1 \
+              && gh release upload "$TAG" bozo-cuiaba.apk --clobber \
+              || gh release create "$TAG" bozo-cuiaba.apk \
+                   --title "Bozó Cuiabá $TAG" \
+                   --notes "APK Android gerado automaticamente pelo GitHub Actions."
+          else
+            gh release view latest >/dev/null 2>&1 \
+              && gh release upload latest bozo-cuiaba.apk --clobber \
+              || gh release create latest bozo-cuiaba.apk \
+                   --title "Bozó Cuiabá (Última versão)" \
+                   --notes "APK Android compilado automaticamente a partir da branch main. Baixe o arquivo bozo-cuiaba.apk direto no celular Android para instalar."
+          fi
