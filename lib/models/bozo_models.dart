@@ -1,0 +1,263 @@
+/// All 10 scoring categories in Cuiabá Bozó, mapped to their exact grid coordinates
+/// from the user's hand-drawn scorecard:
+///
+/// Col 0 (left):   Às (0,0), Duque (0,1), Terno (0,2)
+/// Col 1 (middle): Quadra (1,0), Quina (1,1), Sena (1,2)
+/// Col 2 (right):  Fu (2,0), Seguida (2,1), Quadrada (2,2), General (2,3)
+enum BozoCategory {
+  as_(
+    label: 'Às',
+    shortHint: '1',
+    column: 0,
+    row: 0,
+    faceValue: 1,
+  ),
+  duque(
+    label: 'Duque',
+    shortHint: '2',
+    column: 0,
+    row: 1,
+    faceValue: 2,
+  ),
+  terno(
+    label: 'Terno',
+    shortHint: '3',
+    column: 0,
+    row: 2,
+    faceValue: 3,
+  ),
+  quadra(
+    label: 'Quadra',
+    shortHint: '4',
+    column: 1,
+    row: 0,
+    faceValue: 4,
+  ),
+  quina(
+    label: 'Quina',
+    shortHint: '5',
+    column: 1,
+    row: 1,
+    faceValue: 5,
+  ),
+  sena(
+    label: 'Sena',
+    shortHint: '6',
+    column: 1,
+    row: 2,
+    faceValue: 6,
+  ),
+  fu(
+    label: 'Fu',
+    shortHint: 'Fu',
+    column: 2,
+    row: 0,
+  ),
+  seguida(
+    label: 'Seguida',
+    shortHint: 'Seg',
+    column: 2,
+    row: 1,
+  ),
+  quadrada(
+    label: 'Quadrada',
+    shortHint: 'Qd',
+    column: 2,
+    row: 2,
+  ),
+  general(
+    label: 'General',
+    shortHint: 'Gen',
+    column: 2,
+    row: 3,
+  );
+
+  const BozoCategory({
+    required this.label,
+    required this.shortHint,
+    required this.column,
+    required this.row,
+    this.faceValue,
+  });
+
+  final String label;
+  final String shortHint;
+  final int column;
+  final int row;
+  final int? faceValue;
+
+  bool get isNumeric => faceValue != null;
+  bool get isSpecial => faceValue == null;
+}
+
+enum GameMode {
+  playerVsPlayer,
+  playerVsBot,
+}
+
+/// How the player triggers "Embaixo" while shaking the cup.
+enum EmbaixoInputMode {
+  /// Microphone listens for "embaixo" while shaking + manual button also available.
+  voiceAndButton,
+
+  /// Voice disabled — only manual button triggers "Embaixo" (ideal for very noisy places).
+  manualOnly,
+}
+
+enum TurnPhase {
+  /// Waiting for player to shake the cup (start of turn, or ready for roll 2 / 3).
+  readyToShake,
+
+  /// Cup is actively shaking (sound loop playing, voice listening for "Embaixo").
+  shaking,
+
+  /// Cup was slammed upside-down onto the table; dice are hidden until lifted.
+  /// Player can still call "Embaixo" or undo a false voice trigger before lifting.
+  cupDown,
+
+  /// Cup lifted and dice are visible on the table. Player can keep/release dice,
+  /// shake again (if roll < 3), undo false "Embaixo", or tap a cell to score.
+  revealed,
+
+  /// Match ended (all 10 cells completed for all players, or General de Boca!).
+  gameOver,
+}
+
+/// Represents a single die on the table or inside the cup.
+class DieState {
+  const DieState({
+    required this.id,
+    required this.topFace,
+    this.kept = false,
+    this.rolledWithEmbaixo = false,
+    this.tiltRadians = 0.0,
+  });
+
+  final int id;
+
+  /// Raw rolled top face (1..6). Bottom face is always `7 - topFace`.
+  final int topFace;
+
+  /// Whether the player separated/kept this die on the table from a previous roll.
+  final bool kept;
+
+  /// Whether this die was read using its bottom face ("Embaixo") on the latest roll.
+  final bool rolledWithEmbaixo;
+
+  /// Slight organic resting angle on the table for realism.
+  final double tiltRadians;
+
+  /// Active face value considering "Embaixo" (opposite face = 7 - topFace).
+  int get activeFace => rolledWithEmbaixo ? (7 - topFace) : topFace;
+
+  DieState copyWith({
+    int? topFace,
+    bool? kept,
+    bool? rolledWithEmbaixo,
+    double? tiltRadians,
+  }) {
+    return DieState(
+      id: id,
+      topFace: topFace ?? this.topFace,
+      kept: kept ?? this.kept,
+      rolledWithEmbaixo: rolledWithEmbaixo ?? this.rolledWithEmbaixo,
+      tiltRadians: tiltRadians ?? this.tiltRadians,
+    );
+  }
+}
+
+/// Entry written in a single cell of a player's `#` scorecard.
+class ScoreEntry {
+  const ScoreEntry({
+    required this.points,
+    this.scratched = false,
+    this.deBoca = false,
+  });
+
+  /// Scored points (0 when scratched).
+  final int points;
+
+  /// True when the player crossed out ("torou") the cell with an X.
+  final bool scratched;
+
+  /// True when scored "de boca" (on the 1st roll of the turn).
+  final bool deBoca;
+}
+
+/// Represents one player (human or Bot) and their 10-cell scorecard.
+class PlayerState {
+  PlayerState({
+    required this.id,
+    required this.name,
+    required this.initial,
+    this.isBot = false,
+    Map<BozoCategory, ScoreEntry>? scores,
+  }) : scores = scores ?? {};
+
+  final String id;
+  final String name;
+  final String initial;
+  final bool isBot;
+  final Map<BozoCategory, ScoreEntry> scores;
+
+  int get totalScore =>
+      scores.values.fold(0, (sum, entry) => sum + entry.points);
+
+  bool isFilled(BozoCategory category) => scores.containsKey(category);
+
+  bool get isComplete => scores.length == BozoCategory.values.length;
+
+  List<BozoCategory> get openCategories =>
+      BozoCategory.values.where((c) => !scores.containsKey(c)).toList();
+
+  PlayerState copyWith({
+    String? name,
+    String? initial,
+    bool? isBot,
+    Map<BozoCategory, ScoreEntry>? scores,
+  }) {
+    return PlayerState(
+      id: id,
+      name: name ?? this.name,
+      initial: initial ?? this.initial,
+      isBot: isBot ?? this.isBot,
+      scores: scores ?? Map<BozoCategory, ScoreEntry>.from(this.scores),
+    );
+  }
+}
+
+/// User-configurable settings for sound, shake, hints, and voice Embaixo handling.
+class BozoSettings {
+  const BozoSettings({
+    this.soundEnabled = true,
+    this.shakeSensorEnabled = true,
+    this.showCellHints = true,
+    this.embaixoInputMode = EmbaixoInputMode.voiceAndButton,
+    this.strictVoiceMatch = false,
+  });
+
+  final bool soundEnabled;
+  final bool shakeSensorEnabled;
+  final bool showCellHints;
+  final EmbaixoInputMode embaixoInputMode;
+
+  /// When true, voice only triggers on exact "embaixo" / "em baixo" (ignoring partial "baixo")
+  /// to reduce false positives in noisy places.
+  final bool strictVoiceMatch;
+
+  BozoSettings copyWith({
+    bool? soundEnabled,
+    bool? shakeSensorEnabled,
+    bool? showCellHints,
+    EmbaixoInputMode? embaixoInputMode,
+    bool? strictVoiceMatch,
+  }) {
+    return BozoSettings(
+      soundEnabled: soundEnabled ?? this.soundEnabled,
+      shakeSensorEnabled: shakeSensorEnabled ?? this.shakeSensorEnabled,
+      showCellHints: showCellHints ?? this.showCellHints,
+      embaixoInputMode: embaixoInputMode ?? this.embaixoInputMode,
+      strictVoiceMatch: strictVoiceMatch ?? this.strictVoiceMatch,
+    );
+  }
+}

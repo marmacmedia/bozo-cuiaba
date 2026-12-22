@@ -1,0 +1,587 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../engine/bozo_bot.dart';
+import '../engine/bozo_rules.dart';
+import '../models/bozo_models.dart';
+import '../services/sound_service.dart';
+import '../services/voice_embaixo_service.dart';
+
+/// Complete Cuiabá Bozó game state machine managing turns, realistic cup
+/// shaking/slam/reveal phases, "Embaixo!" voice & manual calls, false-positive
+/// voice recovery, Bot turns, and General de boca instant victories.
+class BozoController extends ChangeNotifier {
+  BozoController({
+    required List<PlayerState> players,
+    required this.mode,
+    BozoSettings settings = const BozoSettings(),
+    BozoSoundBackend? sound,
+    VoiceEmbaixoBackend? voice,
+    Random? random,
+  })  : _players = List<PlayerState>.from(players),
+        _settings = settings,
+        _sound = sound ?? BozoSoundService(enabled: settings.soundEnabled),
+        _voice = voice ?? VoiceEmbaixoService(),
+        _random = random ?? Random(),
+        _bot = BozoBot(random: random) {
+    _resetDiceForNewTurn();
+    _maybeStartBotTurn();
+  }
+
+  final GameMode mode;
+  final List<PlayerState> _players;
+  final BozoSoundBackend _sound;
+  final VoiceEmbaixoBackend _voice;
+  final Random _random;
+  final BozoBot _bot;
+
+  BozoSettings _settings;
+  int _currentPlayerIndex = 0;
+  int _rollNumber = 0; // 0 = before first roll, 1..3 = roll count
+  TurnPhase _phase = TurnPhase.readyToShake;
+  List<DieState> _dice = [];
+
+  // Embaixo state for the CURRENT roll only
+  bool _embaixoActive = false;
+  bool _embaixoTriggeredByVoice = false;
+  String? _embaixoHeardTranscript;
+  bool _voiceListening = false;
+  String? _liveVoiceTranscript;
+  int _falseEmbaixoDismissCount = 0;
+
+  // Match conclusion state
+  PlayerState? _winner;
+  bool _wonByGeneralDeBoca = false;
+  bool _isTie = false;
+  String _statusMessage = 'Segure para sacudir o copo';
+  DateTime? _shakeStartedAt;
+  Timer? _autoStopShakeTimer;
+  Timer? _botTimer;
+  bool _disposed = false;
+
+  // Public getters
+  List<PlayerState> get players => List.unmodifiable(_players);
+  PlayerState get currentPlayer => _players[_currentPlayerIndex];
+  int get currentPlayerIndex => _currentPlayerIndex;
+  int get rollNumber => _rollNumber;
+  TurnPhase get phase => _phase;
+  List<DieState> get dice => List.unmodifiable(_dice);
+  BozoSettings get settings => _settings;
+
+  bool get embaixoActive => _embaixoActive;
+  bool get embaixoTriggeredByVoice => _embaixoTriggeredByVoice;
+  String? get embaixoHeardTranscript => _embaixoHeardTranscript;
+  bool get voiceListening => _voiceListening;
+  String? get liveVoiceTranscript => _liveVoiceTranscript;
+  int get falseEmbaixoDismissCount => _falseEmbaixoDismissCount;
+
+  PlayerState? get winner => _winner;
+  bool get wonByGeneralDeBoca => _wonByGeneralDeBoca;
+  bool get isTie => _isTie;
+  String get statusMessage => _statusMessage;
+
+  bool get isHumanTurn => !currentPlayer.isBot && _phase != TurnPhase.gameOver;
+
+  bool get canShakeMore =>
+      _rollNumber < BozoRules.maxRollsPerTurn &&
+      (_phase == TurnPhase.readyToShake || _phase == TurnPhase.revealed) &&
+      unkeptDiceCount > 0;
+
+  int get unkeptDiceCount => _dice.where((d) => !d.kept).length;
+
+  /// Active faces of all 5 dice (applying Embaixo face inversion where active).
+  List<int> get activeFaces => _dice.map((d) => d.activeFace).toList();
+
+  /// True if the currently revealed 1st roll is a General de boca!
+  bool get isCurrentRollGeneralDeBoca =>
+      _phase == TurnPhase.revealed &&
+      BozoRules.isGeneralDeBoca(activeFaces, rollNumber: _rollNumber);
+
+  /// Potential scores for the current player's open cells when dice are revealed.
+  Map<BozoCategory, int> get currentScorePreviews {
+    if (_phase != TurnPhase.revealed) return const {};
+    return BozoRules.previewOpenScores(
+      currentPlayer,
+      activeFaces,
+      rollNumber: _rollNumber,
+    );
+  }
+
+  /// True when the player can undo an "Embaixo" call (either before lifting cup
+  /// or right after lifting, before scoring/rerolling).
+  bool get canUndoEmbaixo =>
+      _embaixoActive &&
+      isHumanTurn &&
+      (_phase == TurnPhase.shaking ||
+          _phase == TurnPhase.cupDown ||
+          _phase == TurnPhase.revealed);
+
+  void updateSettings(BozoSettings newSettings) {
+    _settings = newSettings;
+    _sound.setEnabled(newSettings.soundEnabled);
+    if (newSettings.embaixoInputMode == EmbaixoInputMode.manualOnly) {
+      _stopVoiceListening();
+    }
+    notifyListeners();
+  }
+
+  void _resetDiceForNewTurn() {
+    _rollNumber = 0;
+    _phase = TurnPhase.readyToShake;
+    _embaixoActive = false;
+    _embaixoTriggeredByVoice = false;
+    _embaixoHeardTranscript = null;
+    _liveVoiceTranscript = null;
+    _dice = List.generate(
+      5,
+      (i) => DieState(
+        id: i,
+        topFace: i + 1,
+        kept: false,
+        rolledWithEmbaixo: false,
+      ),
+    );
+    _statusMessage = currentPlayer.isBot
+        ? '${currentPlayer.name} está preparando o copo...'
+        : 'Vez de ${currentPlayer.name}: sacuda o copo!';
+  }
+
+  /// Begins shaking the cup. Plays looping dice-in-cup audio and starts
+  /// listening for "Embaixo!" if voice mode is enabled.
+  void startShaking() {
+    if (!isHumanTurn) return;
+    if (!canShakeMore) return;
+    _beginShakeInternal();
+  }
+
+  void _beginShakeInternal() {
+    _autoStopShakeTimer?.cancel();
+    _phase = TurnPhase.shaking;
+    _shakeStartedAt = DateTime.now();
+
+    // Reset Embaixo for this new throw (only applies to dice currently inside cup)
+    _embaixoActive = false;
+    _embaixoTriggeredByVoice = false;
+    _embaixoHeardTranscript = null;
+    _liveVoiceTranscript = null;
+
+    _statusMessage = _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton
+        ? 'Sacudindo... grite "Embaixo!" ou solte para virar'
+        : 'Sacudindo... toque em "Embaixo" ou solte para virar';
+
+    _sound.startCupShakeLoop();
+
+    if (!currentPlayer.isBot &&
+        _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton) {
+      _startVoiceListening();
+    }
+    notifyListeners();
+  }
+
+  /// Ends shaking and slams the cup upside-down onto the table.
+  /// If released very quickly (<380ms, e.g. a single tap), extends shaking briefly
+  /// so the user hears the dice rattle and still has a window to shout "Embaixo!".
+  void stopShakingAndSlam({bool allowQuickTapExtension = true}) {
+    if (_phase != TurnPhase.shaking) return;
+
+    final elapsedMs = _shakeStartedAt == null
+        ? 999
+        : DateTime.now().difference(_shakeStartedAt!).inMilliseconds;
+
+    if (allowQuickTapExtension && elapsedMs < 380) {
+      _autoStopShakeTimer?.cancel();
+      _autoStopShakeTimer = Timer(
+        Duration(milliseconds: 850 - elapsedMs),
+        () => stopShakingAndSlam(allowQuickTapExtension: false),
+      );
+      return;
+    }
+
+    _autoStopShakeTimer?.cancel();
+    _sound.stopCupShakeLoop();
+    _sound.playCupSlam();
+
+    _rollNumber += 1;
+
+    // Roll all unkept dice inside the cup (still hidden under the cup!)
+    _dice = _dice.map((die) {
+      if (die.kept) {
+        return die;
+      }
+      return die.copyWith(
+        topFace: _random.nextInt(6) + 1,
+        rolledWithEmbaixo: _embaixoActive,
+        tiltRadians: (_random.nextDouble() - 0.5) * 0.24,
+      );
+    }).toList();
+
+    _phase = TurnPhase.cupDown;
+    _statusMessage = _embaixoActive
+        ? 'EMBAIXO pedido! Toque no copo para levantar (ou desfaça se foi engano)'
+        : 'Copo na mesa! Pode pedir "Embaixo" ou tocar no copo para levantar';
+    notifyListeners();
+  }
+
+  /// Calls "Embaixo!" manually or via voice recognition while shaking or
+  /// while the cup is still upside-down on the table.
+  void triggerEmbaixo({
+    required bool fromVoice,
+    String? heardTranscript,
+  }) {
+    if (_phase != TurnPhase.shaking && _phase != TurnPhase.cupDown) return;
+    if (_embaixoActive) return;
+
+    _embaixoActive = true;
+    _embaixoTriggeredByVoice = fromVoice;
+    _embaixoHeardTranscript = heardTranscript;
+
+    // If cup is already down, mark unkept dice as Embaixo before reveal
+    if (_phase == TurnPhase.cupDown) {
+      _dice = _dice
+          .map((d) => d.kept ? d : d.copyWith(rolledWithEmbaixo: true))
+          .toList();
+    }
+
+    _sound.playEmbaixoChime();
+    _statusMessage = fromVoice
+        ? '🎤 "Embaixo!" detectado — toque em "Não pedi" se foi engano'
+        : 'Pedido EMBAIXO ativado — valerá a face de baixo!';
+    notifyListeners();
+  }
+
+  /// Handles false-positive voice recognition (or accidental tap) of "Embaixo!".
+  /// Works while shaking, while cup is down, AND after lifting before scoring!
+  void undoEmbaixo({bool wasFalsePositive = true}) {
+    if (!_embaixoActive) return;
+    if (_phase != TurnPhase.shaking &&
+        _phase != TurnPhase.cupDown &&
+        _phase != TurnPhase.revealed) {
+      return;
+    }
+
+    if (wasFalsePositive && _embaixoTriggeredByVoice) {
+      _falseEmbaixoDismissCount += 1;
+    }
+
+    _embaixoActive = false;
+    _embaixoTriggeredByVoice = false;
+    _embaixoHeardTranscript = null;
+
+    // Revert unkept dice from this roll back to their normal top faces!
+    _dice = _dice
+        .map((d) => d.kept ? d : d.copyWith(rolledWithEmbaixo: false))
+        .toList();
+
+    if (_phase == TurnPhase.revealed) {
+      _statusMessage =
+          'Embaixo cancelado! Mostrando as faces normais de cima.';
+    } else if (_phase == TurnPhase.cupDown) {
+      _statusMessage =
+          'Embaixo cancelado! Toque no copo para levantar normalmente.';
+    } else {
+      _statusMessage = 'Embaixo cancelado — continuando jogada normal.';
+    }
+    notifyListeners();
+  }
+
+  /// Lifts the upside-down cup to reveal the rolled dice on the table.
+  void liftCup() {
+    if (_phase != TurnPhase.cupDown) return;
+    _stopVoiceListening();
+    _sound.playDiceReveal();
+
+    // Ensure unkept dice reflect final _embaixoActive state
+    _dice = _dice
+        .map((d) => d.kept ? d : d.copyWith(rolledWithEmbaixo: _embaixoActive))
+        .toList();
+
+    _phase = TurnPhase.revealed;
+
+    if (isCurrentRollGeneralDeBoca) {
+      _sound.playVictory();
+      _statusMessage =
+          'GENERAL DE BOCA!! ${currentPlayer.name} fez 5 iguais de primeira!';
+    } else if (_rollNumber >= BozoRules.maxRollsPerTurn) {
+      _statusMessage = '3ª jogada! Escolha uma casa na tabela para marcar.';
+    } else {
+      _statusMessage =
+          'Jogada $_rollNumber/3: separe dados para guardar ou marque na tabela.';
+    }
+    notifyListeners();
+  }
+
+  /// Toggles whether a revealed die is kept on the table or returned to the cup
+  /// for the next throw.
+  void toggleKeepDie(int dieId) {
+    if (!isHumanTurn) return;
+    if (_phase != TurnPhase.revealed) return;
+    if (_rollNumber >= BozoRules.maxRollsPerTurn) return;
+
+    _dice = _dice.map((d) {
+      if (d.id != dieId) return d;
+      // When keeping a die that came out via Embaixo, lock its active face into topFace
+      // so future rolls never confuse its orientation.
+      if (!d.kept) {
+        return d.copyWith(
+          topFace: d.activeFace,
+          rolledWithEmbaixo: false,
+          kept: true,
+        );
+      }
+      return d.copyWith(kept: false);
+    }).toList();
+    notifyListeners();
+  }
+
+  /// Claims instant victory on a confirmed General de boca!
+  void claimGeneralDeBocaVictory() {
+    if (!isCurrentRollGeneralDeBoca) return;
+    final player = currentPlayer;
+    final updatedScores = Map<BozoCategory, ScoreEntry>.from(player.scores);
+    if (!updatedScores.containsKey(BozoCategory.general)) {
+      updatedScores[BozoCategory.general] = const ScoreEntry(
+        points: BozoRules.generalPoints,
+        deBoca: true,
+      );
+    }
+    _players[_currentPlayerIndex] = player.copyWith(scores: updatedScores);
+    _winner = _players[_currentPlayerIndex];
+    _wonByGeneralDeBoca = true;
+    _isTie = false;
+    _phase = TurnPhase.gameOver;
+    _statusMessage = '🏆 GENERAL DE BOCA! ${_winner!.name} venceu na hora!';
+    _sound.playVictory();
+    notifyListeners();
+  }
+
+  /// Records the current dice result into [category] for the active player.
+  /// If points == 0, marks the cell as scratched ("X").
+  void scoreCategory(BozoCategory category) {
+    if (_phase != TurnPhase.revealed) return;
+    final player = currentPlayer;
+    if (player.isFilled(category)) return;
+
+    // General de boca instant victory check!
+    if (isCurrentRollGeneralDeBoca && category == BozoCategory.general) {
+      claimGeneralDeBocaVictory();
+      return;
+    }
+
+    final points = BozoRules.calculateScore(
+      category,
+      activeFaces,
+      rollNumber: _rollNumber,
+    );
+    final bool scratched = points == 0;
+    final bool deBoca = _rollNumber == 1 &&
+        !scratched &&
+        category.isSpecial;
+
+    final updatedScores = Map<BozoCategory, ScoreEntry>.from(player.scores)
+      ..[category] = ScoreEntry(
+        points: points,
+        scratched: scratched,
+        deBoca: deBoca,
+      );
+
+    _players[_currentPlayerIndex] = player.copyWith(scores: updatedScores);
+
+    if (scratched) {
+      _sound.playPenCross();
+    } else {
+      _sound.playPenWrite();
+    }
+
+    // Check if all players finished all 10 categories
+    if (_players.every((p) => p.isComplete)) {
+      _concludeMatchByPoints();
+      return;
+    }
+
+    // Advance to next player
+    _currentPlayerIndex = (_currentPlayerIndex + 1) % _players.length;
+    _resetDiceForNewTurn();
+    notifyListeners();
+    _maybeStartBotTurn();
+  }
+
+  void _concludeMatchByPoints() {
+    _stopVoiceListening();
+    _phase = TurnPhase.gameOver;
+    _wonByGeneralDeBoca = false;
+
+    final sorted = List<PlayerState>.from(_players)
+      ..sort((a, b) => b.totalScore.compareTo(a.totalScore));
+
+    if (sorted.length >= 2 && sorted[0].totalScore == sorted[1].totalScore) {
+      _isTie = true;
+      _winner = null;
+      _statusMessage = 'Empate com ${sorted[0].totalScore} pontos!';
+    } else {
+      _isTie = false;
+      _winner = sorted.first;
+      _statusMessage =
+          '🏆 ${_winner!.name} venceu com ${_winner!.totalScore} pontos!';
+    }
+    _sound.playVictory();
+    notifyListeners();
+  }
+
+  /// Starts a fresh match keeping the same players, mode, and settings.
+  void restartMatch() {
+    _botTimer?.cancel();
+    _autoStopShakeTimer?.cancel();
+    _sound.stopCupShakeLoop();
+    _stopVoiceListening();
+
+    for (var i = 0; i < _players.length; i++) {
+      _players[i] = _players[i].copyWith(scores: {});
+    }
+    _currentPlayerIndex = 0;
+    _winner = null;
+    _wonByGeneralDeBoca = false;
+    _isTie = false;
+    _resetDiceForNewTurn();
+    notifyListeners();
+    _maybeStartBotTurn();
+  }
+
+  /// Testing/debug hook to simulate a spoken phrase during shaking/cupDown.
+  void simulateVoiceTranscript(String phrase) {
+    if (_phase != TurnPhase.shaking && _phase != TurnPhase.cupDown) return;
+    _liveVoiceTranscript = phrase;
+    if (BozoRules.matchesEmbaixoPhrase(
+      phrase,
+      strict: _settings.strictVoiceMatch,
+    )) {
+      triggerEmbaixo(fromVoice: true, heardTranscript: phrase);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _startVoiceListening() async {
+    await _voice.startListening(
+      strictMatch: _settings.strictVoiceMatch,
+      onPartialWords: (partial) {
+        if (_disposed) return;
+        _liveVoiceTranscript = partial;
+        notifyListeners();
+      },
+      onEmbaixoHeard: (heard) {
+        if (_disposed) return;
+        triggerEmbaixo(fromVoice: true, heardTranscript: heard);
+      },
+      onListeningChanged: (listening) {
+        if (_disposed) return;
+        _voiceListening = listening;
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> _stopVoiceListening() async {
+    _voiceListening = false;
+    await _voice.stopListening();
+  }
+
+  // --- Bot automation ---
+
+  void _maybeStartBotTurn() {
+    if (_disposed || _phase == TurnPhase.gameOver || !currentPlayer.isBot) {
+      return;
+    }
+    _botTimer?.cancel();
+    _botTimer = Timer(const Duration(milliseconds: 700), _runBotStep);
+  }
+
+  void _runBotStep() {
+    if (_disposed || _phase == TurnPhase.gameOver || !currentPlayer.isBot) {
+      return;
+    }
+
+    if (_phase == TurnPhase.readyToShake) {
+      _beginShakeInternal();
+      // Bot occasionally shouts "Embaixo!" while shaking
+      final botCallsEmbaixo =
+          _bot.shouldCallEmbaixo(rollNumber: _rollNumber + 1);
+      if (botCallsEmbaixo) {
+        _botTimer = Timer(const Duration(milliseconds: 520), () {
+          if (_disposed || _phase != TurnPhase.shaking) return;
+          triggerEmbaixo(fromVoice: false);
+          _statusMessage = '${currentPlayer.name} gritou "EMBAIXO!"';
+          notifyListeners();
+          _botTimer = Timer(const Duration(milliseconds: 580), () {
+            if (_disposed) return;
+            stopShakingAndSlam(allowQuickTapExtension: false);
+            _scheduleBotLiftCup();
+          });
+        });
+      } else {
+        _botTimer = Timer(const Duration(milliseconds: 1050), () {
+          if (_disposed) return;
+          stopShakingAndSlam(allowQuickTapExtension: false);
+          _scheduleBotLiftCup();
+        });
+      }
+      return;
+    }
+  }
+
+  void _scheduleBotLiftCup() {
+    _botTimer = Timer(const Duration(milliseconds: 650), () {
+      if (_disposed || _phase != TurnPhase.cupDown) return;
+      liftCup();
+
+      if (isCurrentRollGeneralDeBoca) {
+        _botTimer = Timer(const Duration(milliseconds: 1100), () {
+          if (_disposed) return;
+          claimGeneralDeBocaVictory();
+        });
+        return;
+      }
+
+      _botTimer = Timer(const Duration(milliseconds: 950), () {
+        if (_disposed || _phase != TurnPhase.revealed || !currentPlayer.isBot) {
+          return;
+        }
+        final decision = _bot.decide(
+          bot: currentPlayer,
+          dice: _dice,
+          rollNumber: _rollNumber,
+        );
+
+        if (decision.shouldStopAndScore && decision.categoryToScore != null) {
+          scoreCategory(decision.categoryToScore!);
+        } else {
+          // Lock chosen dice and roll again
+          _dice = _dice.map((d) {
+            final keep = decision.dieIdsToKeep.contains(d.id);
+            return d.copyWith(
+              topFace: keep ? d.activeFace : d.topFace,
+              rolledWithEmbaixo: false,
+              kept: keep,
+            );
+          }).toList();
+          _phase = TurnPhase.readyToShake;
+          _statusMessage =
+              '${currentPlayer.name} guardou ${decision.dieIdsToKeep.length} dado(s)...';
+          notifyListeners();
+          _botTimer = Timer(const Duration(milliseconds: 700), _runBotStep);
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _botTimer?.cancel();
+    _autoStopShakeTimer?.cancel();
+    _sound.dispose();
+    _voice.dispose();
+    super.dispose();
+  }
+}

@@ -1,0 +1,194 @@
+import 'dart:math';
+
+import 'package:bozo_cuiaba/engine/bozo_bot.dart';
+import 'package:bozo_cuiaba/engine/bozo_controller.dart';
+import 'package:bozo_cuiaba/engine/bozo_rules.dart';
+import 'package:bozo_cuiaba/models/bozo_models.dart';
+import 'package:bozo_cuiaba/services/sound_service.dart';
+import 'package:bozo_cuiaba/services/voice_embaixo_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _FixedRandom implements Random {
+  _FixedRandom(this.values);
+  final List<int> values;
+  int _idx = 0;
+
+  @override
+  int nextInt(int max) {
+    final v = values[_idx % values.length];
+    _idx++;
+    return v % max;
+  }
+
+  @override
+  double nextDouble() => 0.5;
+
+  @override
+  bool nextBool() => false;
+}
+
+void main() {
+  group('Scorecard layout matches Cuiabá sketch', () {
+    test('Exact column and row placement for all 10 categories', () {
+      expect((BozoCategory.as_.column, BozoCategory.as_.row), (0, 0));
+      expect((BozoCategory.duque.column, BozoCategory.duque.row), (0, 1));
+      expect((BozoCategory.terno.column, BozoCategory.terno.row), (0, 2));
+
+      expect((BozoCategory.quadra.column, BozoCategory.quadra.row), (1, 0));
+      expect((BozoCategory.quina.column, BozoCategory.quina.row), (1, 1));
+      expect((BozoCategory.sena.column, BozoCategory.sena.row), (1, 2));
+
+      expect((BozoCategory.fu.column, BozoCategory.fu.row), (2, 0));
+      expect((BozoCategory.seguida.column, BozoCategory.seguida.row), (2, 1));
+      expect((BozoCategory.quadrada.column, BozoCategory.quadrada.row), (2, 2));
+      expect((BozoCategory.general.column, BozoCategory.general.row), (2, 3));
+    });
+  });
+
+  group('Cuiabá short-scoring rules (pontuação curta)', () {
+    test('Numeric categories sum matching dice', () {
+      expect(BozoRules.calculateScore(BozoCategory.as_, [1, 1, 1, 4, 6], rollNumber: 2), 3);
+      expect(BozoRules.calculateScore(BozoCategory.duque, [2, 2, 3, 5, 6], rollNumber: 2), 4);
+      expect(BozoRules.calculateScore(BozoCategory.terno, [3, 3, 3, 3, 1], rollNumber: 3), 12);
+      expect(BozoRules.calculateScore(BozoCategory.quadra, [4, 4, 2, 5, 6], rollNumber: 1), 8);
+      expect(BozoRules.calculateScore(BozoCategory.quina, [5, 5, 5, 2, 1], rollNumber: 1), 15);
+      expect(BozoRules.calculateScore(BozoCategory.sena, [6, 6, 6, 6, 6], rollNumber: 2), 30);
+    });
+
+    test('Fu scores 10 normal and 15 de boca', () {
+      expect(BozoRules.calculateScore(BozoCategory.fu, [2, 2, 5, 5, 5], rollNumber: 2), 10);
+      expect(BozoRules.calculateScore(BozoCategory.fu, [2, 2, 5, 5, 5], rollNumber: 1), 15);
+      expect(BozoRules.calculateScore(BozoCategory.fu, [5, 5, 5, 5, 5], rollNumber: 1), 0);
+    });
+
+    test('Seguida scores 20 normal and 25 de boca for 1-5 and 2-6', () {
+      expect(BozoRules.calculateScore(BozoCategory.seguida, [5, 2, 1, 4, 3], rollNumber: 3), 20);
+      expect(BozoRules.calculateScore(BozoCategory.seguida, [6, 2, 5, 4, 3], rollNumber: 1), 25);
+      expect(BozoRules.calculateScore(BozoCategory.seguida, [1, 2, 3, 4, 6], rollNumber: 1), 0);
+    });
+
+    test('Quadrada scores 30 normal and 35 de boca', () {
+      expect(BozoRules.calculateScore(BozoCategory.quadrada, [4, 4, 4, 4, 1], rollNumber: 2), 30);
+      expect(BozoRules.calculateScore(BozoCategory.quadrada, [4, 4, 4, 4, 1], rollNumber: 1), 35);
+    });
+
+    test('General scores 40 normal and detects General de boca on roll 1', () {
+      expect(BozoRules.calculateScore(BozoCategory.general, [6, 6, 6, 6, 6], rollNumber: 2), 40);
+      expect(BozoRules.isGeneralDeBoca([6, 6, 6, 6, 6], rollNumber: 1), isTrue);
+      expect(BozoRules.isGeneralDeBoca([6, 6, 6, 6, 6], rollNumber: 2), isFalse);
+    });
+
+    test('Embaixo opposite face calculation', () {
+      expect(BozoRules.oppositeFace(1), 6);
+      expect(BozoRules.oppositeFace(2), 5);
+      expect(BozoRules.oppositeFace(3), 4);
+      expect(BozoRules.oppositeFace(4), 3);
+      expect(BozoRules.oppositeFace(5), 2);
+      expect(BozoRules.oppositeFace(6), 1);
+    });
+
+    test('Portuguese voice matching with strict vs relaxed mode', () {
+      expect(BozoRules.matchesEmbaixoPhrase('EMBAIXO!', strict: true), isTrue);
+      expect(BozoRules.matchesEmbaixoPhrase('vai em baixo', strict: true), isTrue);
+      expect(BozoRules.matchesEmbaixoPhrase('por baixo agora', strict: true), isTrue);
+      expect(BozoRules.matchesEmbaixoPhrase('fala baixo', strict: false), isTrue);
+      expect(BozoRules.matchesEmbaixoPhrase('fala baixo', strict: true), isFalse);
+      expect(BozoRules.matchesEmbaixoPhrase('joga os dados', strict: false), isFalse);
+    });
+  });
+
+  group('BozoController Embaixo & false-positive undo flow', () {
+    test('Voice Embaixo flips cup dice to opposite faces and undo restores top faces', () {
+      // FixedRandom returns 0 -> face 1 for all 5 dice (opposite = 6!)
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 0, 0, 0, 0]),
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.startShaking();
+      expect(ctrl.phase, TurnPhase.shaking);
+
+      // Voice accidentally detects "embaixo"
+      ctrl.simulateVoiceTranscript('embaixo');
+      expect(ctrl.embaixoActive, isTrue);
+      expect(ctrl.embaixoTriggeredByVoice, isTrue);
+
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      expect(ctrl.phase, TurnPhase.cupDown);
+
+      ctrl.liftCup();
+      expect(ctrl.phase, TurnPhase.revealed);
+      // Because topFace is 1 and Embaixo is active, activeFaces are all 6!
+      expect(ctrl.activeFaces, [6, 6, 6, 6, 6]);
+      expect(ctrl.canUndoEmbaixo, isTrue);
+
+      // Player taps "Não pedi" (false positive recovery after reveal)
+      ctrl.undoEmbaixo(wasFalsePositive: true);
+      expect(ctrl.embaixoActive, isFalse);
+      expect(ctrl.falseEmbaixoDismissCount, 1);
+      // Dice cleanly revert to top faces (1s)!
+      expect(ctrl.activeFaces, [1, 1, 1, 1, 1]);
+    });
+
+    test('General de boca wins match immediately', () {
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([5, 5, 5, 5, 5]), // all 6s!
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+
+      expect(ctrl.isCurrentRollGeneralDeBoca, isTrue);
+      ctrl.claimGeneralDeBocaVictory();
+
+      expect(ctrl.phase, TurnPhase.gameOver);
+      expect(ctrl.wonByGeneralDeBoca, isTrue);
+      expect(ctrl.winner?.initial, 'M');
+    });
+  });
+
+  group('BozoBot strategic AI', () {
+    test('Bot takes General de boca immediately on roll 1', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final dice = List.generate(5, (i) => DieState(id: i, topFace: 4));
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.general);
+    });
+
+    test('Bot keeps 4-of-a-kind on roll 1 to chase General', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30);
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      expect(decision.dieIdsToKeep, {0, 1, 2, 3});
+    });
+  });
+}
