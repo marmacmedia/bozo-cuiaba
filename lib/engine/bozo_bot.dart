@@ -88,12 +88,18 @@ class BozoBot {
 
     // 3. Roll 1 ("de boca" bonus opportunities)
     if (rollNumber == 1) {
-      // Quadrada de boca (35 pts): take unless desperate for General late-game
+      // Quadrada de boca (35 pts):
+      // - In the first 4 rounds, if the 4-of-a-kind is a 2nd-column face (4, 5, 6)
+      //   whose numeric slot is still open, keep the 4 dice to take free shots at
+      //   General/5-of-a-kind and mark the 2nd column (16/20/24+) instead of
+      //   burning Quadrada early!
+      // - Otherwise take Quadrada de boca unless desperate for General late-game.
       if (BozoRules.isQuadrada(faces) && open.contains(BozoCategory.quadrada)) {
+        final preferEarlyMidCol =
+            _isEarlyMidColQuadPriority(faces, open, tableCtx);
         final desperateForGeneral = open.contains(BozoCategory.general) &&
-            tableCtx.remainingTurns <= 3 &&
-            tableCtx.scoreDiff <= -30;
-        if (!desperateForGeneral) {
+            tableCtx.needsGeneralToCatchUp;
+        if (!preferEarlyMidCol && !desperateForGeneral) {
           return const BotDecision(
             shouldStopAndScore: true,
             categoryToScore: BozoCategory.quadrada,
@@ -131,10 +137,12 @@ class BozoBot {
 
     // 5. Roll 2 (or Roll 1 without de boca special): check if hand is already optimal
     if (BozoRules.isQuadrada(faces) && open.contains(BozoCategory.quadrada)) {
-      // Pro move: if General is STILL open, locking the 4 matching dice and
-      // rolling the 5th die is a risk-free shot at General (40) because
-      // Quadrada (30) is already guaranteed!
-      if (!open.contains(BozoCategory.general)) {
+      // Keep the 4 matching dice and roll the 5th die for a free shot at General
+      // or 5×face if General is open OR if we're in the first 4 rounds chasing
+      // the 2nd column (Sena/Quina/Quadra) instead of Quadrada!
+      final preferEarlyMidCol =
+          _isEarlyMidColQuadPriority(faces, open, tableCtx);
+      if (!open.contains(BozoCategory.general) && !preferEarlyMidCol) {
         return const BotDecision(
           shouldStopAndScore: true,
           categoryToScore: BozoCategory.quadrada,
@@ -185,9 +193,31 @@ class BozoBot {
     );
   }
 
+  /// True during the first 4 rounds when holding 4-of-a-kind of a 2nd-column
+  /// face (4, 5, or 6) whose numeric slot is still open — Cuiabá players
+  /// prefer locking 16/20/24 in the 2nd column early and saving Quadrada for
+  /// lower dice or a natural triple later!
+  bool _isEarlyMidColQuadPriority(
+    List<int> faces,
+    List<BozoCategory> open,
+    _TableContext ctx,
+  ) {
+    if (ctx.turnsPlayed >= 4) return false;
+    final counts = BozoRules.countFaces(faces);
+    for (final entry in counts.entries) {
+      if (entry.value >= 4 &&
+          entry.key >= 4 &&
+          open.contains(_numericCategoryForFace(entry.key))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Evaluates every open cell using **Net Value = Points - Opportunity Cost**
   /// reflecting authentic Cuiabá strategy (1st-column escape, protecting 2nd
-  /// column for 3+ dice, and opponent-aware General cutting).
+  /// column for 3+ dice, early 2nd-column priority over Quadrada, and
+  /// projected-score General cutting).
   BozoCategory _chooseBestScoreOrSacrifice(
     PlayerState bot,
     List<int> faces,
@@ -204,13 +234,17 @@ class BozoBot {
 
       double netValue = pts - oppCost;
 
-      // Small tie-breaker preference for completing strong 3+ die 2nd-column
-      // hits or valuable specials cleanly.
       if (pts > 0) {
         if (cat.isNumeric && cat.faceValue! >= 4) {
           final count = pts ~/ cat.faceValue!;
           if (count >= 4) {
             netValue += 3.5;
+            // In the first 4 rounds, prioritize scoring 4+ of Quadra/Quina/Sena
+            // (16/20/24+) in the 2nd column over Quadrada (30), saving Quadrada
+            // for lower dice or a later triple.
+            if (ctx.turnsPlayed < 4) {
+              netValue += 14.5;
+            }
           } else if (count == 3) {
             netValue += 2.0;
           }
@@ -268,7 +302,9 @@ class BozoBot {
         if (ctx.opponentScoredGeneral) {
           return 13.0;
         }
-        if (ctx.remainingTurns <= 4 && ctx.scoreDiff <= -25) {
+        // Only protect General for comeback when projected/reachable points
+        // without General genuinely fall well short of the opponent!
+        if (ctx.needsGeneralToCatchUp) {
           return 11.5;
         }
         if (ctx.opponentScratchedGeneral) {
@@ -613,11 +649,12 @@ class BozoBot {
 
 class _TableContext {
   const _TableContext({
+    required this.turnsPlayed,
     required this.remainingTurns,
     required this.midColOpenCount,
-    required this.scoreDiff,
     required this.opponentScoredGeneral,
     required this.opponentScratchedGeneral,
+    required this.needsGeneralToCatchUp,
   });
 
   factory _TableContext.from({
@@ -625,6 +662,7 @@ class _TableContext {
     required List<PlayerState> opponents,
   }) {
     final open = bot.openCategories;
+    final turnsPlayed = bot.scores.length;
     final midColOpenCount = open
         .where((c) =>
             c == BozoCategory.quadra ||
@@ -632,13 +670,24 @@ class _TableContext {
             c == BozoCategory.sena)
         .length;
 
+    final double botProjectedWithoutGen =
+        bot.totalScore + _realisticRemainingWithoutGeneral(bot);
+    final int botMaxWithoutGen =
+        bot.totalScore + _maxRemainingWithoutGeneral(bot);
+
     bool oppScoredGen = false;
     bool oppAllScratchedGen = opponents.isNotEmpty;
-    int bestOppScore = 0;
+    int bestOppCurrentScore = 0;
+    double bestOppProjectedWithoutGen = 0.0;
 
     for (final opp in opponents) {
-      if (opp.totalScore > bestOppScore) {
-        bestOppScore = opp.totalScore;
+      if (opp.totalScore > bestOppCurrentScore) {
+        bestOppCurrentScore = opp.totalScore;
+      }
+      final oppProjected =
+          opp.totalScore + _realisticRemainingWithoutGeneral(opp);
+      if (oppProjected > bestOppProjectedWithoutGen) {
+        bestOppProjectedWithoutGen = oppProjected;
       }
       final gen = opp.scores[BozoCategory.general];
       if (gen != null && !gen.scratched && gen.points > 0) {
@@ -649,18 +698,88 @@ class _TableContext {
       }
     }
 
+    // Only treat General as essential when:
+    // 1. Mathematically unreachable without General (max without Gen < opp current score), OR
+    // 2. Late in the game (<= 3 turns left) and even with realistic remaining
+    //    scores on both sides, Bot is projected to lose by >= 18 points!
+    final bool mathematicallyNeedsGen =
+        opponents.isNotEmpty && botMaxWithoutGen < bestOppCurrentScore;
+    final bool projectedFarBehindLate = opponents.isNotEmpty &&
+        open.length <= 3 &&
+        (botProjectedWithoutGen + 18.0) < bestOppProjectedWithoutGen;
+
     return _TableContext(
+      turnsPlayed: turnsPlayed,
       remainingTurns: open.length,
       midColOpenCount: midColOpenCount,
-      scoreDiff: bot.totalScore - bestOppScore,
       opponentScoredGeneral: oppScoredGen,
       opponentScratchedGeneral: oppAllScratchedGen,
+      needsGeneralToCatchUp: mathematicallyNeedsGen || projectedFarBehindLate,
     );
   }
 
+  static double _realisticRemainingWithoutGeneral(PlayerState player) {
+    double sum = 0;
+    for (final cat in player.openCategories) {
+      switch (cat) {
+        case BozoCategory.as_:
+          sum += 2.5;
+        case BozoCategory.duque:
+          sum += 5.0;
+        case BozoCategory.terno:
+          sum += 8.0;
+        case BozoCategory.quadra:
+          sum += 12.0;
+        case BozoCategory.quina:
+          sum += 15.0;
+        case BozoCategory.sena:
+          sum += 18.0;
+        case BozoCategory.fu:
+          sum += 9.0;
+        case BozoCategory.seguida:
+          sum += 16.0;
+        case BozoCategory.quadrada:
+          sum += 22.0;
+        case BozoCategory.general:
+          break;
+      }
+    }
+    return sum;
+  }
+
+  static int _maxRemainingWithoutGeneral(PlayerState player) {
+    int sum = 0;
+    for (final cat in player.openCategories) {
+      switch (cat) {
+        case BozoCategory.as_:
+          sum += 5;
+        case BozoCategory.duque:
+          sum += 10;
+        case BozoCategory.terno:
+          sum += 15;
+        case BozoCategory.quadra:
+          sum += 20;
+        case BozoCategory.quina:
+          sum += 25;
+        case BozoCategory.sena:
+          sum += 30;
+        case BozoCategory.fu:
+          sum += 15;
+        case BozoCategory.seguida:
+          sum += 25;
+        case BozoCategory.quadrada:
+          sum += 35;
+        case BozoCategory.general:
+          break;
+      }
+    }
+    return sum;
+  }
+
+  final int turnsPlayed;
   final int remainingTurns;
   final int midColOpenCount;
-  final int scoreDiff;
   final bool opponentScoredGeneral;
   final bool opponentScratchedGeneral;
+  final bool needsGeneralToCatchUp;
 }

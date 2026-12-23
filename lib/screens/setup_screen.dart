@@ -21,6 +21,8 @@ class _SetupScreenState extends State<SetupScreen> {
   int _playerCount = 2;
   EmbaixoInputMode _embaixoMode = EmbaixoInputMode.voiceAndButton;
 
+  static const List<String> _defaultInitials = ['M', 'A', 'J', 'C'];
+
   final List<TextEditingController> _initialCtrls = [
     TextEditingController(text: 'M'),
     TextEditingController(text: 'A'),
@@ -29,11 +31,32 @@ class _SetupScreenState extends State<SetupScreen> {
   ];
 
   final List<TextEditingController> _nameCtrls = [
-    TextEditingController(text: 'Jogador 1'),
-    TextEditingController(text: 'Jogador 2'),
-    TextEditingController(text: 'Jogador 3'),
-    TextEditingController(text: 'Jogador 4'),
+    TextEditingController(),
+    TextEditingController(),
+    TextEditingController(),
+    TextEditingController(),
   ];
+
+  final List<bool> _initialManuallyEdited = [false, false, false, false];
+
+  void _onNameChanged(int index, String value) {
+    if (_initialManuallyEdited[index]) return;
+    final trimmed = value.trim();
+    final autoInitial = trimmed.isEmpty
+        ? _defaultInitials[index]
+        : trimmed.substring(0, 1).toUpperCase();
+    if (_initialCtrls[index].text != autoInitial) {
+      _initialCtrls[index].value = TextEditingValue(
+        text: autoInitial,
+        selection: TextSelection.collapsed(offset: autoInitial.length),
+      );
+    }
+  }
+
+  void _onInitialChanged(int index, String value) {
+    final trimmed = value.trim();
+    _initialManuallyEdited[index] = trimmed.isNotEmpty;
+  }
 
   @override
   void dispose() {
@@ -50,10 +73,14 @@ class _SetupScreenState extends State<SetupScreen> {
     final players = <PlayerState>[];
 
     if (_mode == GameMode.playerVsBot) {
-      final p1Initial = _cleanInitial(_initialCtrls[0].text, 'M');
-      final p1Name = _nameCtrls[0].text.trim().isEmpty
-          ? 'Você ($p1Initial)'
-          : _nameCtrls[0].text.trim();
+      final rawName = _nameCtrls[0].text.trim();
+      final fallbackInitial = rawName.isNotEmpty
+          ? rawName.substring(0, 1).toUpperCase()
+          : _defaultInitials[0];
+      final p1Initial = _initialManuallyEdited[0]
+          ? _cleanInitial(_initialCtrls[0].text, fallbackInitial)
+          : fallbackInitial;
+      final p1Name = rawName.isEmpty ? 'Você ($p1Initial)' : rawName;
       players.add(PlayerState(
         id: 'p1',
         name: p1Name,
@@ -67,11 +94,14 @@ class _SetupScreenState extends State<SetupScreen> {
       ));
     } else {
       for (var i = 0; i < _playerCount; i++) {
-        final fallbackInitial = ['M', 'A', 'J', 'C'][i];
-        final init = _cleanInitial(_initialCtrls[i].text, fallbackInitial);
-        final name = _nameCtrls[i].text.trim().isEmpty
-            ? 'Jogador ${i + 1}'
-            : _nameCtrls[i].text.trim();
+        final rawName = _nameCtrls[i].text.trim();
+        final fallbackInitial = rawName.isNotEmpty
+            ? rawName.substring(0, 1).toUpperCase()
+            : _defaultInitials[i];
+        final init = _initialManuallyEdited[i]
+            ? _cleanInitial(_initialCtrls[i].text, fallbackInitial)
+            : fallbackInitial;
+        final name = rawName.isEmpty ? 'Jogador ${i + 1}' : rawName;
         players.add(PlayerState(
           id: 'p${i + 1}',
           name: name,
@@ -211,6 +241,7 @@ class _SetupScreenState extends State<SetupScreen> {
                           width: 62,
                           child: TextField(
                             controller: _initialCtrls[i],
+                            onChanged: (v) => _onInitialChanged(i, v),
                             maxLength: 2,
                             textAlign: TextAlign.center,
                             textCapitalization: TextCapitalization.characters,
@@ -246,6 +277,8 @@ class _SetupScreenState extends State<SetupScreen> {
                         Expanded(
                           child: TextField(
                             controller: _nameCtrls[i],
+                            onChanged: (v) => _onNameChanged(i, v),
+                            textCapitalization: TextCapitalization.words,
                             style: PenTheme.handwriting(size: 19),
                             decoration: InputDecoration(
                               hintText: 'Nome do jogador ${i + 1}',

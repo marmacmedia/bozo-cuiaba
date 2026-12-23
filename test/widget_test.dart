@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('SetupScreen renders Player x Bot, Player x Player, and initials M/A',
+  testWidgets('SetupScreen renders Player x Bot, Player x Player, and auto-updates initial from name',
       (WidgetTester tester) async {
     await tester.pumpWidget(const BozoCuiabaApp());
     await tester.pumpAndSettle();
@@ -16,6 +16,13 @@ void main() {
     expect(find.text('Jogador × Bot'), findsOneWidget);
     expect(find.text('Jogador × Jogador'), findsOneWidget);
     expect(find.text('Começar Partida'), findsOneWidget);
+
+    // Typing a player name automatically updates the initial box from 'M' to 'D'
+    final nameField = find.byType(TextField).at(1);
+    await tester.enterText(nameField, 'Dilmara');
+    await tester.pump();
+    final initialField = tester.widget<TextField>(find.byType(TextField).at(0));
+    expect(initialField.controller?.text, 'D');
   });
 
   testWidgets('GameScreen shake -> Embaixo -> undo -> liftCup flow works cleanly',

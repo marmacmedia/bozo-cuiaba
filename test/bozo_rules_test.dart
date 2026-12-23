@@ -468,5 +468,115 @@ void main() {
       expect(keptFaces.toSet(), {3, 4, 6});
       expect(keptFaces.length, 3);
     });
+
+    test('Projected-score General rule: Bot cuts General instead of marking 5 in Quina when still holding Sena/Quadrada potential', () {
+      final botAi = BozoBot(random: Random(7));
+      // Bot has 60 pts with Quina, Sena, Quadrada, General open (4 turns left)
+      // Opponent has 85 pts (raw diff = -25!) with Seguida, Sena, General open
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 1)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 6)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 9)
+        ..scores[BozoCategory.quadra] = const ScoreEntry(points: 8)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10)
+        ..scores[BozoCategory.seguida] = const ScoreEntry(points: 20); // total 54
+      final opp = PlayerState(id: 'p1', name: 'Dilmara', initial: 'D')
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 2)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 8)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 12)
+        ..scores[BozoCategory.quadra] = const ScoreEntry(points: 8)
+        ..scores[BozoCategory.quina] = const ScoreEntry(points: 15)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30); // total 85
+
+      // Roll 3 gives only 1 Quina (5) and 1 Sena (6)
+      final dice = const [
+        DieState(id: 0, topFace: 5),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 2),
+        DieState(id: 3, topFace: 2),
+        DieState(id: 4, topFace: 3),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        opponents: [opp],
+        dice: dice,
+        rollNumber: 3,
+      );
+      expect(decision.shouldStopAndScore, isTrue);
+      // Must cut General instead of burning 5 in Quina or 6 in Sena!
+      expect(decision.categoryToScore, BozoCategory.general);
+    });
+
+    test('First 4 rounds: with 4 Senas on Roll 1, Bot keeps the 4 Senas instead of burning Quadrada de boca', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      expect(decision.dieIdsToKeep, {0, 1, 2, 3});
+    });
+
+    test('First 4 rounds: after Roll 3 with 4 Senas, Bot scores 24 in Sena instead of Quadrada (30)', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 2); // Round 3 (turnsPlayed = 2 < 4)
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 3);
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.sena);
+    });
+
+    test('First 4 rounds: after Roll 3 with 4 low dice (four 2s), Bot still scores Quadrada (30)', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final dice = const [
+        DieState(id: 0, topFace: 2),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 2),
+        DieState(id: 3, topFace: 2),
+        DieState(id: 4, topFace: 5),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 3);
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.quadrada);
+    });
+
+    test('Round 5+: after Roll 3 with 4 Senas, Bot takes Quadrada (30)', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 2)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 4)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 9)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10); // turnsPlayed = 4 (Round 5)
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 3);
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.quadrada);
+    });
   });
 }
