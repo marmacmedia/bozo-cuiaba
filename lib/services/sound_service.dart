@@ -3,6 +3,7 @@ import 'package:audioplayers/audioplayers.dart';
 /// Abstraction for sound effects so unit/widget tests can inject a silent mock.
 abstract class BozoSoundBackend {
   Future<void> startCupShakeLoop();
+  Future<void> ensureCupShakePlaying();
   Future<void> stopCupShakeLoop();
   Future<void> playCupSlam();
   Future<void> playDiceReveal();
@@ -16,14 +17,45 @@ abstract class BozoSoundBackend {
 }
 
 /// Plays bundled custom MP3 & WAV sound effects using `audioplayers`.
+///
+/// Uses `AndroidAudioFocus.none` and iOS `mixWithOthers` + `playAndRecord` so
+/// activating Android's `SpeechRecognizer` microphone for "Embaixo!" never
+/// steals audio focus or cancels the looping `dice_shaking.mp3` audio.
 class BozoSoundService implements BozoSoundBackend {
   BozoSoundService({this.enabled = true});
 
   bool enabled;
   bool _isShakeLoopPlaying = false;
+  bool _contextConfigured = false;
 
   final AudioPlayer _shakePlayer = AudioPlayer();
   final AudioPlayer _sfxPlayer = AudioPlayer();
+
+  static final AudioContext _micFriendlyAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      isSpeakerphoneOn: false,
+      stayAwake: false,
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.none,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.playAndRecord,
+      options: const {
+        AVAudioSessionOptions.defaultToSpeaker,
+        AVAudioSessionOptions.mixWithOthers,
+      },
+    ),
+  );
+
+  Future<void> _ensureAudioContext() async {
+    if (_contextConfigured) return;
+    _contextConfigured = true;
+    try {
+      await _shakePlayer.setAudioContext(_micFriendlyAudioContext);
+      await _sfxPlayer.setAudioContext(_micFriendlyAudioContext);
+    } catch (_) {}
+  }
 
   @override
   void setEnabled(bool enabled) {
@@ -38,12 +70,26 @@ class BozoSoundService implements BozoSoundBackend {
     if (!enabled || _isShakeLoopPlaying) return;
     _isShakeLoopPlaying = true;
     try {
+      await _ensureAudioContext();
       await _shakePlayer.setReleaseMode(ReleaseMode.loop);
       await _shakePlayer.setVolume(0.92);
       await _shakePlayer.play(AssetSource('audio/dice_shaking.mp3'));
     } catch (_) {
       _isShakeLoopPlaying = false;
     }
+  }
+
+  @override
+  Future<void> ensureCupShakePlaying() async {
+    if (!enabled || !_isShakeLoopPlaying) return;
+    try {
+      if (_shakePlayer.state != PlayerState.playing) {
+        await _ensureAudioContext();
+        await _shakePlayer.setReleaseMode(ReleaseMode.loop);
+        await _shakePlayer.setVolume(0.92);
+        await _shakePlayer.play(AssetSource('audio/dice_shaking.mp3'));
+      }
+    } catch (_) {}
   }
 
   @override
@@ -58,6 +104,7 @@ class BozoSoundService implements BozoSoundBackend {
   Future<void> _playOneShot(String asset, {double volume = 0.88}) async {
     if (!enabled) return;
     try {
+      await _ensureAudioContext();
       await _sfxPlayer.stop();
       await _sfxPlayer.setReleaseMode(ReleaseMode.stop);
       await _sfxPlayer.setVolume(volume);
@@ -106,6 +153,8 @@ class BozoSoundService implements BozoSoundBackend {
 class SilentSoundBackend implements BozoSoundBackend {
   @override
   Future<void> startCupShakeLoop() async {}
+  @override
+  Future<void> ensureCupShakePlaying() async {}
   @override
   Future<void> stopCupShakeLoop() async {}
   @override

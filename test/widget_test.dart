@@ -13,7 +13,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Bozó Cuiabá'), findsOneWidget);
-    expect(find.text('Jogador × Bot'), findsOneWidget);
+    expect(find.text('Jogador × Xômano'), findsOneWidget);
     expect(find.text('Jogador × Jogador'), findsOneWidget);
     expect(find.text('Começar Partida'), findsOneWidget);
 

@@ -247,6 +247,60 @@ void main() {
       expect(ctrl.wonByGeneralDeBoca, isTrue);
       expect(ctrl.winner?.initial, 'M');
     });
+
+    test('autoSlamCup automatically slams the cup after shake delay and starts 10s sensor cooldown',
+        () async {
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'bot', name: 'Xômano', initial: 'X', isBot: true),
+        ],
+        mode: GameMode.playerVsBot,
+        settings: const BozoSettings(autoSlamCup: true),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 1, 2, 3, 4]),
+      );
+      addTearDown(ctrl.dispose);
+
+      expect(ctrl.isShakeGestureCoolingDown, isFalse);
+      ctrl.startShaking(
+        allowAutoSlam: true,
+        autoSlamDelay: const Duration(milliseconds: 120),
+      );
+      expect(ctrl.phase, TurnPhase.shaking);
+
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      expect(ctrl.phase, TurnPhase.cupDown);
+      expect(ctrl.isShakeGestureCoolingDown, isTrue);
+      expect(ctrl.shakeCooldownSecondsRemaining, inInclusiveRange(9, 10));
+    });
+
+    test('autoSlamCup=false keeps shaking until manual stopShakingAndSlam', () async {
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+          PlayerState(id: 'bot', name: 'Xômano', initial: 'X', isBot: true),
+        ],
+        mode: GameMode.playerVsBot,
+        settings: const BozoSettings(autoSlamCup: false),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 1, 2, 3, 4]),
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.startShaking(
+        allowAutoSlam: true,
+        autoSlamDelay: const Duration(milliseconds: 80),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(ctrl.phase, TurnPhase.shaking);
+
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      expect(ctrl.phase, TurnPhase.cupDown);
+      expect(ctrl.isShakeGestureCoolingDown, isTrue);
+    });
   });
 
   group('BozoBot strategic AI', () {

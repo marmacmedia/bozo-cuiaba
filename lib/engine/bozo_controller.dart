@@ -52,13 +52,19 @@ class BozoController extends ChangeNotifier {
   String? _liveVoiceTranscript;
   int _falseEmbaixoDismissCount = 0;
 
+  static const Duration shakeGestureCooldown = Duration(seconds: 10);
+  static const Duration defaultAutoSlamDelay = Duration(milliseconds: 1850);
+
   // Match conclusion state
   PlayerState? _winner;
   bool _wonByGeneralDeBoca = false;
   bool _isTie = false;
   String _statusMessage = 'Segure para sacudir o copo';
   DateTime? _shakeStartedAt;
+  DateTime? _shakeGestureCooldownUntil;
   Timer? _autoStopShakeTimer;
+  Timer? _shakeAudioGuardTimer;
+  Timer? _cooldownTicker;
   Timer? _embaixoFlipTimer;
   Timer? _botTimer;
   bool _disposed = false;
@@ -79,6 +85,19 @@ class BozoController extends ChangeNotifier {
   bool get voiceListening => _voiceListening;
   String? get liveVoiceTranscript => _liveVoiceTranscript;
   int get falseEmbaixoDismissCount => _falseEmbaixoDismissCount;
+
+  /// True during the 10-second post-slam guard that blocks accidental phone
+  /// accelerometer shakes (manual button taps still work immediately).
+  bool get isShakeGestureCoolingDown => shakeCooldownSecondsRemaining > 0;
+
+  /// Whole seconds remaining (0..10) on the accidental-shake sensor guard.
+  int get shakeCooldownSecondsRemaining {
+    final until = _shakeGestureCooldownUntil;
+    if (until == null) return 0;
+    final remainingMs = until.difference(DateTime.now()).inMilliseconds;
+    if (remainingMs <= 0) return 0;
+    return (remainingMs / 1000).ceil();
+  }
 
   PlayerState? get winner => _winner;
   bool get wonByGeneralDeBoca => _wonByGeneralDeBoca;
@@ -157,14 +176,26 @@ class BozoController extends ChangeNotifier {
 
   /// Begins shaking the cup. Plays looping dice-in-cup audio and starts
   /// listening for "Embaixo!" if voice mode is enabled.
-  void startShaking() {
+  /// When [allowAutoSlam] is true and [BozoSettings.autoSlamCup] is enabled,
+  /// automatically slams the cup upside-down after [autoSlamDelay].
+  void startShaking({
+    bool allowAutoSlam = false,
+    Duration autoSlamDelay = defaultAutoSlamDelay,
+  }) {
     if (!isHumanTurn) return;
     if (!canShakeMore) return;
-    _beginShakeInternal();
+    _beginShakeInternal(
+      scheduleAutoSlam: allowAutoSlam && _settings.autoSlamCup,
+      autoSlamDelay: autoSlamDelay,
+    );
   }
 
-  void _beginShakeInternal() {
+  void _beginShakeInternal({
+    bool scheduleAutoSlam = false,
+    Duration autoSlamDelay = defaultAutoSlamDelay,
+  }) {
     _autoStopShakeTimer?.cancel();
+    _shakeAudioGuardTimer?.cancel();
     _embaixoFlipTimer?.cancel();
     _phase = TurnPhase.shaking;
     _shakeStartedAt = DateTime.now();
@@ -185,15 +216,37 @@ class BozoController extends ChangeNotifier {
     _liveVoiceTranscript = null;
 
     _statusMessage = _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton
-        ? 'Sacudindo... grite "Embaixo!" ou toque em Virar Copo'
-        : 'Sacudindo... toque em "Embaixo" ou em Virar Copo';
+        ? (scheduleAutoSlam
+            ? 'Sacudindo... grite "Embaixo!" (vira automaticamente)'
+            : 'Sacudindo... grite "Embaixo!" ou toque em Virar Copo')
+        : (scheduleAutoSlam
+            ? 'Sacudindo... toque em "Embaixo" (vira automaticamente)'
+            : 'Sacudindo... toque em "Embaixo" ou em Virar Copo');
+
+    final useVoice = !currentPlayer.isBot &&
+        _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton;
+    if (useVoice) {
+      _startVoiceListening();
+    }
 
     _sound.startCupShakeLoop();
 
-    if (!currentPlayer.isBot &&
-        _settings.embaixoInputMode == EmbaixoInputMode.voiceAndButton) {
-      _startVoiceListening();
+    // Android's SpeechRecognizer start beep can briefly duck/pause playback on
+    // some devices; verify playback 350ms later so dice_shaking.mp3 never cuts out.
+    if (useVoice) {
+      _shakeAudioGuardTimer = Timer(const Duration(milliseconds: 350), () {
+        if (_disposed || _phase != TurnPhase.shaking) return;
+        _sound.ensureCupShakePlaying();
+      });
     }
+
+    if (scheduleAutoSlam) {
+      _autoStopShakeTimer = Timer(autoSlamDelay, () {
+        if (_disposed || _phase != TurnPhase.shaking) return;
+        stopShakingAndSlam(allowQuickTapExtension: false);
+      });
+    }
+
     notifyListeners();
   }
 
@@ -217,6 +270,7 @@ class BozoController extends ChangeNotifier {
     }
 
     _autoStopShakeTimer?.cancel();
+    _shakeAudioGuardTimer?.cancel();
     _sound.stopCupShakeLoop();
     _sound.playCupSlam();
 
@@ -236,10 +290,35 @@ class BozoController extends ChangeNotifier {
     }).toList();
 
     _phase = TurnPhase.cupDown;
+    if (!currentPlayer.isBot) {
+      _startShakeGestureCooldown();
+    }
     _statusMessage = _embaixoActive
         ? 'EMBAIXO pedido! Arraste ou puxe o copo p/ cima para levantar'
         : 'Copo na mesa! Arraste ou levante o celular p/ cima para revelar';
     notifyListeners();
+  }
+
+  void _startShakeGestureCooldown() {
+    _cooldownTicker?.cancel();
+    _shakeGestureCooldownUntil = DateTime.now().add(shakeGestureCooldown);
+    _cooldownTicker = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_disposed) {
+        timer.cancel();
+        return;
+      }
+      if (!isShakeGestureCoolingDown) {
+        _shakeGestureCooldownUntil = null;
+        timer.cancel();
+      }
+      notifyListeners();
+    });
+  }
+
+  void _clearShakeGestureCooldown() {
+    _cooldownTicker?.cancel();
+    _cooldownTicker = null;
+    _shakeGestureCooldownUntil = null;
   }
 
   /// Calls "Embaixo!" manually or via voice recognition while shaking or
@@ -491,7 +570,9 @@ class BozoController extends ChangeNotifier {
   void restartMatch() {
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _shakeAudioGuardTimer?.cancel();
     _embaixoFlipTimer?.cancel();
+    _clearShakeGestureCooldown();
     _sound.stopCupShakeLoop();
     _stopVoiceListening();
 
@@ -641,6 +722,8 @@ class BozoController extends ChangeNotifier {
     _disposed = true;
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _shakeAudioGuardTimer?.cancel();
+    _cooldownTicker?.cancel();
     _embaixoFlipTimer?.cancel();
     _sound.dispose();
     _voice.dispose();

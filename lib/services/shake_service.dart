@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 /// Listens to the phone's accelerometer so the player can:
-/// 1. Physically shake the device like a Bozó cup (`onShakeStart` / `onShakeEnd`)
-/// 2. Flick/lift the device upward when the cup is slammed on the table (`onLiftGesture`)
+/// 1. Physically shake the device like a Bozó cup (`onShakeStart` / `onShakeEnd`),
+///    gated by [canShake] (which enforces the 10s post-slam cooldown against
+///    accidental shakes).
+/// 2. Flick/lift the device upward when the cup is slammed on the table (`onLiftGesture`).
 ///
 /// Safely no-ops on platforms without accelerometer sensors.
 class PhoneShakeDetector {
@@ -21,6 +23,7 @@ class PhoneShakeDetector {
   static const double _liftVerticalThreshold = 8.2; // m/s² upward/forward lift flick
 
   void start({
+    required bool Function() canShake,
     required VoidCallback onShakeStart,
     required VoidCallback onShakeEnd,
     required bool Function() canLiftCup,
@@ -52,22 +55,26 @@ class PhoneShakeDetector {
             }
           }
 
-          // 2. Vigorous shaking gesture to rattle the cup
+          // 2. Vigorous shaking gesture to rattle the cup (respecting 10s post-slam guard!)
           if (magnitude >= _shakeThreshold) {
-            if (!_isShaking &&
-                now.difference(_lastPeak) > const Duration(milliseconds: 220)) {
-              _isShaking = true;
-              onShakeStart();
-            }
-            _lastPeak = now;
-            _stopTimer?.cancel();
-            _stopTimer = Timer(const Duration(milliseconds: 520), () {
-              if (_isShaking) {
-                _isShaking = false;
-                _lastShakeEndedAt = DateTime.now();
-                onShakeEnd();
+            if (!_isShaking) {
+              if (!canShake()) return;
+              if (now.difference(_lastPeak) > const Duration(milliseconds: 220)) {
+                _isShaking = true;
+                onShakeStart();
               }
-            });
+            }
+            if (_isShaking) {
+              _lastPeak = now;
+              _stopTimer?.cancel();
+              _stopTimer = Timer(const Duration(milliseconds: 520), () {
+                if (_isShaking) {
+                  _isShaking = false;
+                  _lastShakeEndedAt = DateTime.now();
+                  onShakeEnd();
+                }
+              });
+            }
           }
         },
         onError: (_) {

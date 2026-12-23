@@ -233,12 +233,13 @@ class PlayerState {
   }
 }
 
-/// User-configurable settings for sound, shake, hints, and voice Embaixo handling.
+/// User-configurable settings for sound, shake, hints, auto-slam, and voice Embaixo handling.
 class BozoSettings {
   const BozoSettings({
     this.soundEnabled = true,
     this.shakeSensorEnabled = true,
     this.showCellHints = true,
+    this.autoSlamCup = true,
     this.embaixoInputMode = EmbaixoInputMode.voiceAndButton,
     this.strictVoiceMatch = false,
   });
@@ -246,6 +247,11 @@ class BozoSettings {
   final bool soundEnabled;
   final bool shakeSensorEnabled;
   final bool showCellHints;
+
+  /// When true, tapping "Sacudir Copo" automatically slams the cup onto the
+  /// table after a natural shake duration (still allowing early manual slam).
+  final bool autoSlamCup;
+
   final EmbaixoInputMode embaixoInputMode;
 
   /// When true, voice only triggers on exact "embaixo" / "em baixo" (ignoring partial "baixo")
@@ -256,6 +262,7 @@ class BozoSettings {
     bool? soundEnabled,
     bool? shakeSensorEnabled,
     bool? showCellHints,
+    bool? autoSlamCup,
     EmbaixoInputMode? embaixoInputMode,
     bool? strictVoiceMatch,
   }) {
@@ -263,6 +270,7 @@ class BozoSettings {
       soundEnabled: soundEnabled ?? this.soundEnabled,
       shakeSensorEnabled: shakeSensorEnabled ?? this.shakeSensorEnabled,
       showCellHints: showCellHints ?? this.showCellHints,
+      autoSlamCup: autoSlamCup ?? this.autoSlamCup,
       embaixoInputMode: embaixoInputMode ?? this.embaixoInputMode,
       strictVoiceMatch: strictVoiceMatch ?? this.strictVoiceMatch,
     );

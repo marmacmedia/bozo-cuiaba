@@ -63,8 +63,14 @@ class _GameScreenState extends State<GameScreen> {
       return;
     }
     _shakeDetector.start(
+      canShake: () =>
+          _ctrl.isHumanTurn &&
+          _ctrl.canShakeMore &&
+          !_ctrl.isShakeGestureCoolingDown,
       onShakeStart: () {
-        if (_ctrl.isHumanTurn && _ctrl.canShakeMore) {
+        if (_ctrl.isHumanTurn &&
+            _ctrl.canShakeMore &&
+            !_ctrl.isShakeGestureCoolingDown) {
           HapticFeedback.lightImpact();
           _ctrl.startShaking();
         }
@@ -237,8 +243,33 @@ class _GameScreenState extends State<GameScreen> {
                       dense: true,
                       activeThumbColor: PenTheme.inkBlue,
                       title: Text(
+                        'Virar copo automaticamente após sacudir',
+                        style: PenTheme.handwriting(size: 18),
+                      ),
+                      subtitle: Text(
+                        'Ao tocar em Sacudir, o copo vira sozinho na mesa',
+                        style: PenTheme.handwriting(
+                          size: 14,
+                          color: PenTheme.inkBlueSoft,
+                        ),
+                      ),
+                      value: s.autoSlamCup,
+                      onChanged: (v) =>
+                          _ctrl.updateSettings(s.copyWith(autoSlamCup: v)),
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      activeThumbColor: PenTheme.inkBlue,
+                      title: Text(
                         'Gestos no celular (sacudir e levantar)',
                         style: PenTheme.handwriting(size: 18),
+                      ),
+                      subtitle: Text(
+                        'Trava automática de 10s após virar para evitar sacudida acidental',
+                        style: PenTheme.handwriting(
+                          size: 14,
+                          color: PenTheme.inkBlueSoft,
+                        ),
                       ),
                       value: s.shakeSensorEnabled,
                       onChanged: (v) {
@@ -604,8 +635,30 @@ class _TabletopArea extends StatelessWidget {
           ),
         ],
       ),
-      child: Center(
-        child: _buildTableContent(phase, keptDice),
+      child: Stack(
+        children: [
+          Center(
+            child: _buildTableContent(phase, keptDice),
+          ),
+          if (controller.isHumanTurn &&
+              controller.settings.shakeSensorEnabled &&
+              controller.isShakeGestureCoolingDown &&
+              (phase == TurnPhase.cupDown ||
+                  (phase == TurnPhase.revealed && controller.canShakeMore)))
+            Positioned(
+              right: 4,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Text(
+                  'chacoalhar: ${controller.shakeCooldownSecondsRemaining}s',
+                  style: PenTheme.handwriting(
+                    size: 11,
+                    color: PenTheme.inkBlue.withValues(alpha: 0.36),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -863,7 +916,7 @@ class _BottomControls extends StatelessWidget {
         height: 48,
         child: Center(
           child: Text(
-            'Aguardando jogada do Bot...',
+            'Aguardando jogada de ${controller.currentPlayer.name}...',
             style: PenTheme.handwriting(
               size: 18,
               color: PenTheme.inkBlueSoft,
@@ -956,7 +1009,7 @@ class _BottomControls extends StatelessWidget {
           filled: true,
           onTap: () {
             HapticFeedback.lightImpact();
-            controller.startShaking();
+            controller.startShaking(allowAutoSlam: true);
           },
         ),
       );

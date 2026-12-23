@@ -88,8 +88,8 @@ class _SetupScreenState extends State<SetupScreen> {
       ));
       players.add(PlayerState(
         id: 'bot',
-        name: 'Bot',
-        initial: 'B',
+        name: 'Xômano',
+        initial: 'X',
         isBot: true,
       ));
     } else {
@@ -180,7 +180,7 @@ class _SetupScreenState extends State<SetupScreen> {
                   children: [
                     Expanded(
                       child: PenButton(
-                        label: 'Jogador × Bot',
+                        label: 'Jogador × Xômano',
                         icon: Icons.smart_toy_outlined,
                         filled: _mode == GameMode.playerVsBot,
                         onTap: () => setState(() => _mode = GameMode.playerVsBot),
