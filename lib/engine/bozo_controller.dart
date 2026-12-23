@@ -350,7 +350,11 @@ class BozoController extends ChangeNotifier {
 
   void _updateRevealedStatusMessage() {
     if (isCurrentRollGeneralDeBoca) {
-      _sound.playVictory();
+      if (currentPlayer.isBot) {
+        _sound.playDefeat();
+      } else {
+        _sound.playVictory();
+      }
       _statusMessage =
           'GENERAL DE BOCA!! ${currentPlayer.name} fez 5 iguais de primeira!';
     } else if (_rollNumber >= BozoRules.maxRollsPerTurn) {
@@ -397,7 +401,11 @@ class BozoController extends ChangeNotifier {
     _isTie = false;
     _phase = TurnPhase.gameOver;
     _statusMessage = '🏆 GENERAL DE BOCA! ${_winner!.name} venceu na hora!';
-    _sound.playVictory();
+    if (_winner!.isBot) {
+      _sound.playDefeat();
+    } else {
+      _sound.playVictory();
+    }
     notifyListeners();
   }
 
@@ -464,13 +472,18 @@ class BozoController extends ChangeNotifier {
       _isTie = true;
       _winner = null;
       _statusMessage = 'Empate com ${sorted[0].totalScore} pontos!';
+      _sound.playVictory();
     } else {
       _isTie = false;
       _winner = sorted.first;
       _statusMessage =
           '🏆 ${_winner!.name} venceu com ${_winner!.totalScore} pontos!';
+      if (_winner!.isBot) {
+        _sound.playDefeat();
+      } else {
+        _sound.playVictory();
+      }
     }
-    _sound.playVictory();
     notifyListeners();
   }
 
@@ -592,10 +605,13 @@ class BozoController extends ChangeNotifier {
           return;
         }
 
+        final opponents =
+            _players.where((p) => p.id != currentPlayer.id).toList();
         final decision = _bot.decide(
           bot: currentPlayer,
           dice: _dice,
           rollNumber: _rollNumber,
+          opponents: opponents,
         );
 
         if (decision.shouldStopAndScore && decision.categoryToScore != null) {

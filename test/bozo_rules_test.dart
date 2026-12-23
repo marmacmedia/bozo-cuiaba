@@ -260,7 +260,7 @@ void main() {
       expect(decision.categoryToScore, BozoCategory.general);
     });
 
-    test('Bot keeps 4-of-a-kind on roll 1 to chase General', () {
+    test('Bot keeps 4-of-a-kind on roll 1 to chase General when Quadrada closed', () {
       final botAi = BozoBot(random: Random(7));
       final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
         ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30);
@@ -275,6 +275,117 @@ void main() {
       final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
       expect(decision.shouldStopAndScore, isFalse);
       expect(decision.dieIdsToKeep, {0, 1, 2, 3});
+    });
+
+    test('Bot takes free shot at General on roll 2 when holding 4-of-a-kind and General is open', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final dice = const [
+        DieState(id: 0, topFace: 5),
+        DieState(id: 1, topFace: 5),
+        DieState(id: 2, topFace: 5),
+        DieState(id: 3, topFace: 5),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 2);
+      expect(decision.shouldStopAndScore, isFalse);
+      expect(decision.dieIdsToKeep, {0, 1, 2, 3});
+    });
+
+    test('Cuiabá tactic: Bot marks 1 in Às instead of burning 2 Quadras (8 pts)', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final opp = PlayerState(id: 'p1', name: 'Maria', initial: 'M');
+      final dice = const [
+        DieState(id: 0, topFace: 1),
+        DieState(id: 1, topFace: 4),
+        DieState(id: 2, topFace: 4),
+        DieState(id: 3, topFace: 5),
+        DieState(id: 4, topFace: 6),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        opponents: [opp],
+        dice: dice,
+        rollNumber: 3,
+      );
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.as_);
+    });
+
+    test('Cuiabá tactic: Bot cuts General instead of burning 10 in Quina or 12 in Sena when 1st col is closed', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 2)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 4)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 6);
+      final oppScratchedGeneral = PlayerState(id: 'p1', name: 'Maria', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 0, scratched: true);
+
+      // Only 2 Quinas (10) and 2 Senas (12), no special
+      final dice = const [
+        DieState(id: 0, topFace: 5),
+        DieState(id: 1, topFace: 5),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 3),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        opponents: [oppScratchedGeneral],
+        dice: dice,
+        rollNumber: 3,
+      );
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, BozoCategory.general);
+    });
+
+    test('Cuiabá tactic: Bot protects General (does NOT cut it) when opponent already scored General (40)', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 2)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 4)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 6);
+      final oppHasGeneral = PlayerState(id: 'p1', name: 'Maria', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40);
+
+      final dice = const [
+        DieState(id: 0, topFace: 5),
+        DieState(id: 1, topFace: 5),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 3),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        opponents: [oppHasGeneral],
+        dice: dice,
+        rollNumber: 3,
+      );
+      expect(decision.shouldStopAndScore, isTrue);
+      expect(decision.categoryToScore, isNot(BozoCategory.general));
+      expect(decision.categoryToScore, BozoCategory.quina);
+    });
+
+    test('Cuiabá tactic: Bot does not waste Roll 1 locking a weak pair of 1s', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final dice = const [
+        DieState(id: 0, topFace: 1),
+        DieState(id: 1, topFace: 1),
+        DieState(id: 2, topFace: 3),
+        DieState(id: 3, topFace: 4),
+        DieState(id: 4, topFace: 6),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      // Should keep the lone 6 (not the pair of 1s!)
+      expect(decision.dieIdsToKeep, {4});
     });
   });
 }

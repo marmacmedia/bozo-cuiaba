@@ -10,11 +10,12 @@ abstract class BozoSoundBackend {
   Future<void> playPenCross();
   Future<void> playEmbaixoChime();
   Future<void> playVictory();
+  Future<void> playDefeat();
   void setEnabled(bool enabled);
   Future<void> dispose();
 }
 
-/// Plays bundled acoustic WAV files using `audioplayers`.
+/// Plays bundled custom MP3 & WAV sound effects using `audioplayers`.
 class BozoSoundService implements BozoSoundBackend {
   BozoSoundService({this.enabled = true});
 
@@ -38,8 +39,8 @@ class BozoSoundService implements BozoSoundBackend {
     _isShakeLoopPlaying = true;
     try {
       await _shakePlayer.setReleaseMode(ReleaseMode.loop);
-      await _shakePlayer.setVolume(0.9);
-      await _shakePlayer.play(AssetSource('audio/cup_shake.mp3'));
+      await _shakePlayer.setVolume(0.92);
+      await _shakePlayer.play(AssetSource('audio/dice_shaking.mp3'));
     } catch (_) {
       _isShakeLoopPlaying = false;
     }
@@ -54,7 +55,7 @@ class BozoSoundService implements BozoSoundBackend {
     } catch (_) {}
   }
 
-  Future<void> _playOneShot(String asset, {double volume = 0.85}) async {
+  Future<void> _playOneShot(String asset, {double volume = 0.88}) async {
     if (!enabled) return;
     try {
       await _sfxPlayer.stop();
@@ -65,26 +66,32 @@ class BozoSoundService implements BozoSoundBackend {
   }
 
   @override
-  Future<void> playCupSlam() => _playOneShot('audio/cup_slam.wav', volume: 0.95);
+  Future<void> playCupSlam() =>
+      _playOneShot('audio/end_dice_shake.mp3', volume: 0.95);
 
   @override
   Future<void> playDiceReveal() =>
-      _playOneShot('audio/dice_reveal.wav', volume: 0.85);
+      _playOneShot('audio/cup_lift.mp3', volume: 0.90);
 
   @override
   Future<void> playPenWrite() =>
-      _playOneShot('audio/pen_write.wav', volume: 0.75);
+      _playOneShot('audio/pen_write.wav', volume: 0.55);
 
   @override
   Future<void> playPenCross() =>
-      _playOneShot('audio/pen_cross.wav', volume: 0.75);
+      _playOneShot('audio/pen_cross.wav', volume: 0.55);
 
   @override
   Future<void> playEmbaixoChime() =>
-      _playOneShot('audio/embaixo_chime.wav', volume: 0.9);
+      _playOneShot('audio/embaixo_chime.wav', volume: 0.72);
 
   @override
-  Future<void> playVictory() => _playOneShot('audio/victory.wav', volume: 0.9);
+  Future<void> playVictory() =>
+      _playOneShot('audio/game_win.mp3', volume: 0.92);
+
+  @override
+  Future<void> playDefeat() =>
+      _playOneShot('audio/game_fail.mp3', volume: 0.92);
 
   @override
   Future<void> dispose() async {
@@ -113,6 +120,8 @@ class SilentSoundBackend implements BozoSoundBackend {
   Future<void> playEmbaixoChime() async {}
   @override
   Future<void> playVictory() async {}
+  @override
+  Future<void> playDefeat() async {}
   @override
   void setEnabled(bool enabled) {}
   @override
