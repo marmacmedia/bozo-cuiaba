@@ -387,5 +387,86 @@ void main() {
       // Should keep the lone 6 (not the pair of 1s!)
       expect(decision.dieIdsToKeep, {4});
     });
+
+    test('Regression: Bot needing ONLY Seguida with [6, 6, 3, 4, 2] keeps distinct {6,3,4,2}, NOT pair of 6s', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      // Fill every category EXCEPT Seguida
+      for (final cat in BozoCategory.values) {
+        if (cat != BozoCategory.seguida) {
+          bot.scores[cat] = const ScoreEntry(points: 10);
+        }
+      }
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 3),
+        DieState(id: 3, topFace: 4),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      // Must keep 4 distinct straight dice (one 6, plus 3, 4, 2) and reroll the duplicate 6!
+      final keptFaces = dice
+          .where((d) => decision.dieIdsToKeep.contains(d.id))
+          .map((d) => d.activeFace)
+          .toList();
+      expect(keptFaces.length, 4);
+      expect(keptFaces.toSet(), {2, 3, 4, 6});
+    });
+
+    test('Regression: Bot needing ONLY Seguida with [6, 6, 3, 4, 1] keeps 3 distinct straight dice, NEVER pair of 6s', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      for (final cat in BozoCategory.values) {
+        if (cat != BozoCategory.seguida) {
+          bot.scores[cat] = const ScoreEntry(points: 10);
+        }
+      }
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 3),
+        DieState(id: 3, topFace: 4),
+        DieState(id: 4, topFace: 1),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      final keptFaces = dice
+          .where((d) => decision.dieIdsToKeep.contains(d.id))
+          .map((d) => d.activeFace)
+          .toList();
+      expect(keptFaces.length, 3);
+      expect(keptFaces.toSet().length, 3); // strictly distinct, never two 6s!
+    });
+
+    test('Regression: Bot never keeps triple 6s when Sena, Quadrada, General, and Fu are all closed', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 24)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30)
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10);
+      // Remaining open: Às, Duque, Terno, Quadra, Quina, Seguida
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 3),
+        DieState(id: 4, topFace: 4),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
+      expect(decision.shouldStopAndScore, isFalse);
+      final keptFaces = dice
+          .where((d) => decision.dieIdsToKeep.contains(d.id))
+          .map((d) => d.activeFace)
+          .toList();
+      // Should keep distinct {6, 3, 4} for Seguida instead of useless triple 6s!
+      expect(keptFaces.toSet(), {3, 4, 6});
+      expect(keptFaces.length, 3);
+    });
   });
 }
