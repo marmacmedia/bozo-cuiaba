@@ -243,11 +243,11 @@ class _GameScreenState extends State<GameScreen> {
                       dense: true,
                       activeThumbColor: PenTheme.inkBlue,
                       title: Text(
-                        'Virar copo automaticamente após sacudir',
+                        'Virar e levantar o copo automaticamente',
                         style: PenTheme.handwriting(size: 18),
                       ),
                       subtitle: Text(
-                        'Ao tocar em Sacudir, o copo vira sozinho na mesa',
+                        'Revela os dados sozinho após chacoalhar (desligue para levantar manualmente)',
                         style: PenTheme.handwriting(
                           size: 14,
                           color: PenTheme.inkBlueSoft,
@@ -265,7 +265,7 @@ class _GameScreenState extends State<GameScreen> {
                         style: PenTheme.handwriting(size: 18),
                       ),
                       subtitle: Text(
-                        'Trava automática de 10s após virar para evitar sacudida acidental',
+                        'Trava de 3s após virar (zera na hora ao guardar um dado)',
                         style: PenTheme.handwriting(
                           size: 14,
                           color: PenTheme.inkBlueSoft,
@@ -729,23 +729,26 @@ class _TabletopArea extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 6),
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                alignment: WrapAlignment.center,
-                children: [
-                  for (final die in keptDice)
-                    RealisticDieWidget(
-                      die: die,
-                      size: dieSize,
-                      interactive: canToggleKeep,
-                      showPreFlipFace: controller.showingPreFlipEmbaixo,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        controller.toggleKeepDie(die.id);
-                      },
-                    ),
-                ],
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final die in keptDice)
+                      RealisticDieWidget(
+                        die: die,
+                        size: dieSize,
+                        interactive: canToggleKeep,
+                        showPreFlipFace: controller.showingPreFlipEmbaixo,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          controller.toggleKeepDie(die.id);
+                        },
+                      ),
+                  ],
+                ),
               ),
             ],
 

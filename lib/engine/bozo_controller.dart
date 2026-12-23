@@ -52,8 +52,9 @@ class BozoController extends ChangeNotifier {
   String? _liveVoiceTranscript;
   int _falseEmbaixoDismissCount = 0;
 
-  static const Duration shakeGestureCooldown = Duration(seconds: 10);
-  static const Duration defaultAutoSlamDelay = Duration(milliseconds: 1850);
+  static const Duration shakeGestureCooldown = Duration(seconds: 3);
+  static const Duration defaultAutoSlamDelay = Duration(milliseconds: 1600);
+  static const Duration defaultAutoLiftDelay = Duration(milliseconds: 650);
 
   // Match conclusion state
   PlayerState? _winner;
@@ -63,6 +64,7 @@ class BozoController extends ChangeNotifier {
   DateTime? _shakeStartedAt;
   DateTime? _shakeGestureCooldownUntil;
   Timer? _autoStopShakeTimer;
+  Timer? _autoLiftTimer;
   Timer? _shakeAudioGuardTimer;
   Timer? _cooldownTicker;
   Timer? _embaixoFlipTimer;
@@ -152,6 +154,7 @@ class BozoController extends ChangeNotifier {
   }
 
   void _resetDiceForNewTurn() {
+    _autoLiftTimer?.cancel();
     _embaixoFlipTimer?.cancel();
     _rollNumber = 0;
     _phase = TurnPhase.readyToShake;
@@ -177,24 +180,28 @@ class BozoController extends ChangeNotifier {
   /// Begins shaking the cup. Plays looping dice-in-cup audio and starts
   /// listening for "Embaixo!" if voice mode is enabled.
   /// When [allowAutoSlam] is true and [BozoSettings.autoSlamCup] is enabled,
-  /// automatically slams the cup upside-down after [autoSlamDelay].
+  /// automatically slams and lifts the cup after [autoSlamDelay].
   void startShaking({
     bool allowAutoSlam = false,
     Duration autoSlamDelay = defaultAutoSlamDelay,
+    Duration autoLiftDelay = defaultAutoLiftDelay,
   }) {
     if (!isHumanTurn) return;
     if (!canShakeMore) return;
     _beginShakeInternal(
       scheduleAutoSlam: allowAutoSlam && _settings.autoSlamCup,
       autoSlamDelay: autoSlamDelay,
+      autoLiftDelay: autoLiftDelay,
     );
   }
 
   void _beginShakeInternal({
     bool scheduleAutoSlam = false,
     Duration autoSlamDelay = defaultAutoSlamDelay,
+    Duration autoLiftDelay = defaultAutoLiftDelay,
   }) {
     _autoStopShakeTimer?.cancel();
+    _autoLiftTimer?.cancel();
     _shakeAudioGuardTimer?.cancel();
     _embaixoFlipTimer?.cancel();
     _phase = TurnPhase.shaking;
@@ -243,7 +250,10 @@ class BozoController extends ChangeNotifier {
     if (scheduleAutoSlam) {
       _autoStopShakeTimer = Timer(autoSlamDelay, () {
         if (_disposed || _phase != TurnPhase.shaking) return;
-        stopShakingAndSlam(allowQuickTapExtension: false);
+        stopShakingAndSlam(
+          allowQuickTapExtension: false,
+          autoLiftDelay: autoLiftDelay,
+        );
       });
     }
 
@@ -251,9 +261,12 @@ class BozoController extends ChangeNotifier {
   }
 
   /// Ends shaking and slams the cup upside-down onto the table.
-  /// If released very quickly (<380ms, e.g. a single tap), extends shaking briefly
-  /// so the user hears the dice rattle and still has a window to shout "Embaixo!".
-  void stopShakingAndSlam({bool allowQuickTapExtension = true}) {
+  /// When [BozoSettings.autoSlamCup] is enabled on a human turn, automatically
+  /// lifts the cup after [autoLiftDelay] to reveal the dice on the table.
+  void stopShakingAndSlam({
+    bool allowQuickTapExtension = true,
+    Duration autoLiftDelay = defaultAutoLiftDelay,
+  }) {
     if (_phase != TurnPhase.shaking) return;
 
     final elapsedMs = _shakeStartedAt == null
@@ -264,12 +277,16 @@ class BozoController extends ChangeNotifier {
       _autoStopShakeTimer?.cancel();
       _autoStopShakeTimer = Timer(
         Duration(milliseconds: 850 - elapsedMs),
-        () => stopShakingAndSlam(allowQuickTapExtension: false),
+        () => stopShakingAndSlam(
+          allowQuickTapExtension: false,
+          autoLiftDelay: autoLiftDelay,
+        ),
       );
       return;
     }
 
     _autoStopShakeTimer?.cancel();
+    _autoLiftTimer?.cancel();
     _shakeAudioGuardTimer?.cancel();
     _sound.stopCupShakeLoop();
     _sound.playCupSlam();
@@ -292,7 +309,19 @@ class BozoController extends ChangeNotifier {
     _phase = TurnPhase.cupDown;
     if (!currentPlayer.isBot) {
       _startShakeGestureCooldown();
+      if (_settings.autoSlamCup) {
+        _statusMessage = _embaixoActive
+            ? 'EMBAIXO pedido! Virando o copo...'
+            : 'Virando o copo...';
+        _autoLiftTimer = Timer(autoLiftDelay, () {
+          if (_disposed || _phase != TurnPhase.cupDown) return;
+          liftCup();
+        });
+        notifyListeners();
+        return;
+      }
     }
+
     _statusMessage = _embaixoActive
         ? 'EMBAIXO pedido! Arraste ou puxe o copo p/ cima para levantar'
         : 'Copo na mesa! Arraste ou levante o celular p/ cima para revelar';
@@ -392,6 +421,7 @@ class BozoController extends ChangeNotifier {
   /// Lifts the upside-down cup to reveal the rolled dice on the table.
   void liftCup() {
     if (_phase != TurnPhase.cupDown) return;
+    _autoLiftTimer?.cancel();
     _stopVoiceListening();
     _embaixoFlipTimer?.cancel();
     _sound.playDiceReveal();
@@ -402,6 +432,9 @@ class BozoController extends ChangeNotifier {
         .toList();
 
     _phase = TurnPhase.revealed;
+    if (!currentPlayer.isBot) {
+      _startShakeGestureCooldown();
+    }
 
     if (_embaixoActive) {
       // Briefly show the landed top faces first, then visibly flip 180° to
@@ -448,18 +481,26 @@ class BozoController extends ChangeNotifier {
   }
 
   /// Toggles whether a revealed die is kept on the table or returned to the cup
-  /// for the next throw.
+  /// for the next throw. Keeping a die immediately clears the 3s shake cooldown
+  /// so the player can shake again right away!
   void toggleKeepDie(int dieId) {
     if (!isHumanTurn) return;
     if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return;
     if (_rollNumber >= BozoRules.maxRollsPerTurn) return;
 
+    bool keptADie = false;
     _dice = _dice.map((d) {
       if (d.id != dieId) return d;
+      final nextKept = !d.kept;
+      if (nextKept) keptADie = true;
       // Preserve topFace & rolledWithEmbaixo until the next shake starts so
       // undoEmbaixo can still cleanly revert kept dice from this roll.
-      return d.copyWith(kept: !d.kept);
+      return d.copyWith(kept: nextKept);
     }).toList();
+
+    if (keptADie) {
+      _clearShakeGestureCooldown();
+    }
     notifyListeners();
   }
 
@@ -570,6 +611,7 @@ class BozoController extends ChangeNotifier {
   void restartMatch() {
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _autoLiftTimer?.cancel();
     _shakeAudioGuardTimer?.cancel();
     _embaixoFlipTimer?.cancel();
     _clearShakeGestureCooldown();
@@ -722,6 +764,7 @@ class BozoController extends ChangeNotifier {
     _disposed = true;
     _botTimer?.cancel();
     _autoStopShakeTimer?.cancel();
+    _autoLiftTimer?.cancel();
     _shakeAudioGuardTimer?.cancel();
     _cooldownTicker?.cancel();
     _embaixoFlipTimer?.cancel();

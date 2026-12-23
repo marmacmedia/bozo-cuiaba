@@ -248,7 +248,7 @@ void main() {
       expect(ctrl.winner?.initial, 'M');
     });
 
-    test('autoSlamCup automatically slams the cup after shake delay and starts 10s sensor cooldown',
+    test('autoSlamCup=true automatically slams and lifts cup, starts 3s cooldown, and resets cooldown when keeping a die',
         () async {
       final ctrl = BozoController(
         players: [
@@ -266,17 +266,24 @@ void main() {
       expect(ctrl.isShakeGestureCoolingDown, isFalse);
       ctrl.startShaking(
         allowAutoSlam: true,
-        autoSlamDelay: const Duration(milliseconds: 120),
+        autoSlamDelay: const Duration(milliseconds: 80),
+        autoLiftDelay: const Duration(milliseconds: 80),
       );
       expect(ctrl.phase, TurnPhase.shaking);
 
-      await Future<void>.delayed(const Duration(milliseconds: 220));
-      expect(ctrl.phase, TurnPhase.cupDown);
+      // After shake delay + lift delay, cup automatically reveals dice!
+      await Future<void>.delayed(const Duration(milliseconds: 240));
+      expect(ctrl.phase, TurnPhase.revealed);
       expect(ctrl.isShakeGestureCoolingDown, isTrue);
-      expect(ctrl.shakeCooldownSecondsRemaining, inInclusiveRange(9, 10));
+      expect(ctrl.shakeCooldownSecondsRemaining, inInclusiveRange(2, 3));
+
+      // Guarding any die immediately clears the 3s shake cooldown!
+      ctrl.toggleKeepDie(0);
+      expect(ctrl.isShakeGestureCoolingDown, isFalse);
+      expect(ctrl.shakeCooldownSecondsRemaining, 0);
     });
 
-    test('autoSlamCup=false keeps shaking until manual stopShakingAndSlam', () async {
+    test('autoSlamCup=false keeps shaking until manual slam and stays in cupDown until manual lift', () async {
       final ctrl = BozoController(
         players: [
           PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
@@ -292,12 +299,18 @@ void main() {
 
       ctrl.startShaking(
         allowAutoSlam: true,
-        autoSlamDelay: const Duration(milliseconds: 80),
+        autoSlamDelay: const Duration(milliseconds: 60),
+        autoLiftDelay: const Duration(milliseconds: 60),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 160));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
       expect(ctrl.phase, TurnPhase.shaking);
 
-      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.stopShakingAndSlam(
+        allowQuickTapExtension: false,
+        autoLiftDelay: const Duration(milliseconds: 60),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      // Stays in cupDown waiting for manual lift!
       expect(ctrl.phase, TurnPhase.cupDown);
       expect(ctrl.isShakeGestureCoolingDown, isTrue);
     });

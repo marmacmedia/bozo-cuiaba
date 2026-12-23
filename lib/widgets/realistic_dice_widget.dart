@@ -44,11 +44,11 @@ class RealisticDieWidget extends StatelessWidget {
             transform: Matrix4.identity()
               ..translateByDouble(
                 0.0,
-                die.kept ? -4.0 : die.scatterY,
+                die.kept ? (die.scatterY * 0.78) : die.scatterY,
                 0.0,
                 1.0,
               )
-              ..rotateZ(die.kept ? 0.0 : die.tiltRadians),
+              ..rotateZ(die.kept ? (die.tiltRadians * 0.85) : die.tiltRadians),
             child: TweenAnimationBuilder<double>(
               // Smoothly animates 0 -> pi (180° flip!) when transitioning to Embaixo,
               // and pi -> 0 if the user taps "Não pedi" to undo Embaixo.
