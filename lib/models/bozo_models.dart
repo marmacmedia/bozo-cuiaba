@@ -131,6 +131,7 @@ class DieState {
     this.kept = false,
     this.rolledWithEmbaixo = false,
     this.tiltRadians = 0.0,
+    this.scatterY = 0.0,
   });
 
   final int id;
@@ -147,6 +148,10 @@ class DieState {
   /// Slight organic resting angle on the table for realism.
   final double tiltRadians;
 
+  /// Slight vertical scatter offset (px) so rolled dice sit organically rather
+  /// than rigidly aligned on a straight horizontal line.
+  final double scatterY;
+
   /// Active face value considering "Embaixo" (opposite face = 7 - topFace).
   int get activeFace => rolledWithEmbaixo ? (7 - topFace) : topFace;
 
@@ -155,6 +160,7 @@ class DieState {
     bool? kept,
     bool? rolledWithEmbaixo,
     double? tiltRadians,
+    double? scatterY,
   }) {
     return DieState(
       id: id,
@@ -162,6 +168,7 @@ class DieState {
       kept: kept ?? this.kept,
       rolledWithEmbaixo: rolledWithEmbaixo ?? this.rolledWithEmbaixo,
       tiltRadians: tiltRadians ?? this.tiltRadians,
+      scatterY: scatterY ?? this.scatterY,
     );
   }
 }

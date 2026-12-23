@@ -315,14 +315,16 @@ class _ScorecardGridLinesPainter extends CustomPainter {
       );
     canvas.drawPath(v1, paint);
 
-    // 2. Right vertical line (spans down past the bottom-right General divider!)
+    // 2. Right vertical line stops right at row3Y (forming an L corner with h3)
+    //    so the General cell below has ONLY a top border and no left border.
+    final v2EndY = row3Y + w(1.5);
     final v2 = Path()
       ..moveTo(col2X + w(2.2), size.height * 0.02 + w(2))
       ..quadraticBezierTo(
-        col2X + w(3.0),
-        size.height * 0.48,
-        col2X + w(2.2),
-        size.height * 0.96 + w(2),
+        col2X + w(2.8),
+        size.height * 0.38,
+        col2X + w(1.6),
+        v2EndY,
       );
     canvas.drawPath(v2, paint);
 

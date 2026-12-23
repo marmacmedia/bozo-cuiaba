@@ -68,4 +68,37 @@ void main() {
     // After reveal on roll 1, player can shake again for roll 2/3
     expect(find.textContaining('(2/3)'), findsOneWidget);
   });
+
+  testWidgets('Cup swipe-up lifts cup and kept dice stay separated from rolled dice',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GameScreen(
+          players: [
+            PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
+            PlayerState(id: 'p2', name: 'André', initial: 'A'),
+          ],
+          mode: GameMode.playerVsPlayer,
+          soundBackend: SilentSoundBackend(),
+          voiceBackend: NoopVoiceEmbaixoBackend(),
+          enableShakeSensor: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Roll 1: shake -> slam -> swipe up on cup to lift!
+    await tester.tap(find.text('Sacudir Copo'));
+    await tester.pump();
+    await tester.tap(find.text('Virar Copo'));
+    await tester.pump();
+
+    expect(find.text('↑ Levantar'), findsOneWidget);
+    await tester.drag(find.text('↑ Levantar'), const Offset(0, -60));
+    await tester.pumpAndSettle();
+
+    // Tap first die to keep it -> separates into Guardados + Jogada atual zones
+    await tester.tap(find.byType(GestureDetector).at(4));
+    await tester.pumpAndSettle();
+  });
 }

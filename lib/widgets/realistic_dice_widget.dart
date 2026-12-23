@@ -42,7 +42,12 @@ class RealisticDieWidget extends StatelessWidget {
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             transform: Matrix4.identity()
-              ..translateByDouble(0.0, die.kept ? -6.0 : 0.0, 0.0, 1.0)
+              ..translateByDouble(
+                0.0,
+                die.kept ? -4.0 : die.scatterY,
+                0.0,
+                1.0,
+              )
               ..rotateZ(die.kept ? 0.0 : die.tiltRadians),
             child: TweenAnimationBuilder<double>(
               // Smoothly animates 0 -> pi (180° flip!) when transitioning to Embaixo,

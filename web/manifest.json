@@ -1,11 +1,12 @@
 {
-    "name": "bozo_cuiaba",
-    "short_name": "bozo_cuiaba",
+    "name": "Bozó Cuiabá",
+    "short_name": "Bozó Cuiabá",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FAF9F5",
+    "theme_color": "#1546A6",
+    "description": "Jogo de Bozó conforme jogado em Cuiabá (pontuação curta, tabela à caneta azul e dados realistas).",
+    "categories": ["games"],
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

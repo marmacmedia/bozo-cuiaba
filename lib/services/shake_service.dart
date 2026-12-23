@@ -4,30 +4,56 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
-/// Listens to the phone's accelerometer to let the player physically shake
-/// the device like a Bozó cup. Safely no-ops on platforms without sensors.
+/// Listens to the phone's accelerometer so the player can:
+/// 1. Physically shake the device like a Bozó cup (`onShakeStart` / `onShakeEnd`)
+/// 2. Flick/lift the device upward when the cup is slammed on the table (`onLiftGesture`)
+///
+/// Safely no-ops on platforms without accelerometer sensors.
 class PhoneShakeDetector {
   StreamSubscription<UserAccelerometerEvent>? _subscription;
   Timer? _stopTimer;
   bool _isShaking = false;
   DateTime _lastPeak = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastShakeEndedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastLiftAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const double _shakeThreshold = 13.5; // m/s² net acceleration
+  static const double _liftVerticalThreshold = 8.2; // m/s² upward/forward lift flick
 
   void start({
     required VoidCallback onShakeStart,
     required VoidCallback onShakeEnd,
+    required bool Function() canLiftCup,
+    required VoidCallback onLiftGesture,
   }) {
     stop();
-    if (kIsWeb) return; // Accelerometer requires explicit iOS Safari prompt on web
+    if (kIsWeb) return;
 
     try {
       _subscription = userAccelerometerEventStream().listen(
         (event) {
+          final now = DateTime.now();
           final magnitude =
               sqrt(event.x * event.x + event.y * event.y + event.z * event.z);
+
+          // 1. When cup is upside-down on the table, detect a clean upward lift flick
+          //    after a short cooldown following the shake/slam so it never misfires.
+          if (!_isShaking && canLiftCup()) {
+            final sinceShakeEnd = now.difference(_lastShakeEndedAt);
+            final sinceLastLift = now.difference(_lastLiftAt);
+            final isUpwardLift =
+                event.y >= _liftVerticalThreshold || event.z >= _liftVerticalThreshold;
+            if (isUpwardLift &&
+                sinceShakeEnd > const Duration(milliseconds: 750) &&
+                sinceLastLift > const Duration(milliseconds: 900)) {
+              _lastLiftAt = now;
+              onLiftGesture();
+              return;
+            }
+          }
+
+          // 2. Vigorous shaking gesture to rattle the cup
           if (magnitude >= _shakeThreshold) {
-            final now = DateTime.now();
             if (!_isShaking &&
                 now.difference(_lastPeak) > const Duration(milliseconds: 220)) {
               _isShaking = true;
@@ -38,6 +64,7 @@ class PhoneShakeDetector {
             _stopTimer = Timer(const Duration(milliseconds: 520), () {
               if (_isShaking) {
                 _isShaking = false;
+                _lastShakeEndedAt = DateTime.now();
                 onShakeEnd();
               }
             });

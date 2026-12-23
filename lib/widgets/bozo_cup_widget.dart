@@ -32,6 +32,7 @@ class BozoCupWidget extends StatefulWidget {
 class _BozoCupWidgetState extends State<BozoCupWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shakeCtrl;
+  double _dragLiftOffset = 0.0;
 
   @override
   void initState() {
@@ -47,6 +48,7 @@ class _BozoCupWidgetState extends State<BozoCupWidget>
   void didUpdateWidget(covariant BozoCupWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.phase != widget.phase) {
+      _dragLiftOffset = 0.0;
       _syncAnimation();
     }
   }
@@ -74,6 +76,29 @@ class _BozoCupWidgetState extends State<BozoCupWidget>
 
     return GestureDetector(
       onTap: isCupDown ? widget.onTapCup : null,
+      onVerticalDragUpdate: isCupDown
+          ? (details) {
+              setState(() {
+                // Only allow dragging upward (negative dy) up to -56px
+                _dragLiftOffset =
+                    (_dragLiftOffset + details.delta.dy).clamp(-56.0, 4.0);
+              });
+            }
+          : null,
+      onVerticalDragEnd: isCupDown
+          ? (details) {
+              final velocityY = details.primaryVelocity ?? 0.0;
+              if (_dragLiftOffset <= -28.0 || velocityY <= -240.0) {
+                setState(() => _dragLiftOffset = 0.0);
+                widget.onTapCup?.call();
+              } else {
+                setState(() => _dragLiftOffset = 0.0);
+              }
+            }
+          : null,
+      onVerticalDragCancel: isCupDown
+          ? () => setState(() => _dragLiftOffset = 0.0)
+          : null,
       onTapDown: (isReady || isShaking)
           ? (_) {
               if (widget.phase == TurnPhase.readyToShake) {
@@ -100,11 +125,15 @@ class _BozoCupWidgetState extends State<BozoCupWidget>
         builder: (context, child) {
           final wave = sin(_shakeCtrl.value * pi * 2);
           final dx = isShaking ? wave * 11.0 : 0.0;
-          final dy = isShaking ? (cos(_shakeCtrl.value * pi * 4) * 7.0) : 0.0;
+          final dy = isShaking
+              ? (cos(_shakeCtrl.value * pi * 4) * 7.0)
+              : isCupDown
+                  ? _dragLiftOffset
+                  : 0.0;
           final tilt = isShaking
               ? wave * 0.22
               : isCupDown
-                  ? 0.0
+                  ? (_dragLiftOffset * 0.002)
                   : -0.08;
 
           return Transform.translate(
@@ -130,7 +159,7 @@ class _BozoCupWidgetState extends State<BozoCupWidget>
               ),
               // Dice count or status stamp on cup
               Positioned(
-                top: isCupDown ? 42 : 48,
+                top: isCupDown ? 38 : 48,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -161,7 +190,7 @@ class _BozoCupWidgetState extends State<BozoCupWidget>
                     else
                       Text(
                         isCupDown
-                            ? 'Levantar'
+                            ? '↑ Levantar'
                             : isShaking
                                 ? 'Sacudindo...'
                                 : '${widget.diceCountInCup} dado${widget.diceCountInCup == 1 ? '' : 's'}',

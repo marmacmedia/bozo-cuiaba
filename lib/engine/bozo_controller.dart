@@ -230,14 +230,15 @@ class BozoController extends ChangeNotifier {
       return die.copyWith(
         topFace: _random.nextInt(6) + 1,
         rolledWithEmbaixo: _embaixoActive,
-        tiltRadians: (_random.nextDouble() - 0.5) * 0.24,
+        tiltRadians: (_random.nextDouble() - 0.5) * 0.28,
+        scatterY: (_random.nextDouble() - 0.5) * 14.0,
       );
     }).toList();
 
     _phase = TurnPhase.cupDown;
     _statusMessage = _embaixoActive
-        ? 'EMBAIXO pedido! Toque no copo para levantar (ou desfaça se foi engano)'
-        : 'Copo na mesa! Pode pedir "Embaixo" ou tocar no copo para levantar';
+        ? 'EMBAIXO pedido! Arraste ou puxe o copo p/ cima para levantar'
+        : 'Copo na mesa! Arraste ou levante o celular p/ cima para revelar';
     notifyListeners();
   }
 

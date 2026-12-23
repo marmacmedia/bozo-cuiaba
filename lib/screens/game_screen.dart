@@ -75,6 +75,13 @@ class _GameScreenState extends State<GameScreen> {
           _ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
         }
       },
+      canLiftCup: () => _ctrl.isHumanTurn && _ctrl.phase == TurnPhase.cupDown,
+      onLiftGesture: () {
+        if (_ctrl.isHumanTurn && _ctrl.phase == TurnPhase.cupDown) {
+          HapticFeedback.mediumImpact();
+          _ctrl.liftCup();
+        }
+      },
     );
   }
 
@@ -230,7 +237,7 @@ class _GameScreenState extends State<GameScreen> {
                       dense: true,
                       activeThumbColor: PenTheme.inkBlue,
                       title: Text(
-                        'Sacudir o celular para lançar',
+                        'Gestos no celular (sacudir e levantar)',
                         style: PenTheme.handwriting(size: 18),
                       ),
                       value: s.shakeSensorEnabled,
@@ -647,40 +654,108 @@ class _TabletopArea extends StatelessWidget {
       final canToggleKeep = controller.isHumanTurn &&
           controller.rollNumber < 3 &&
           !controller.showingPreFlipEmbaixo;
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              for (final die in controller.dice)
-                RealisticDieWidget(
-                  die: die,
-                  size: 54,
-                  interactive: canToggleKeep,
-                  showPreFlipFace: controller.showingPreFlipEmbaixo,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    controller.toggleKeepDie(die.id);
-                  },
-                ),
-            ],
-          ),
-          if (canToggleKeep)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                'Toque nos dados para guardar • ou toque na tabela para marcar',
+      final rolledDice = controller.dice.where((d) => !d.kept).toList();
+      final bool hasBothZones = keptDice.isNotEmpty && rolledDice.isNotEmpty;
+      final double dieSize = hasBothZones ? 46 : 54;
+
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Distinct zone 1: Kept dice ("Guardados") — never mixed with rolled dice
+            if (keptDice.isNotEmpty) ...[
+              Text(
+                'Guardados',
                 style: PenTheme.handwriting(
                   size: 13,
-                  color: PenTheme.inkBlueSoft,
+                  weight: FontWeight.w700,
+                  color: PenTheme.inkBlue,
+                  height: 1.0,
                 ),
-                textAlign: TextAlign.center,
               ),
-            ),
-        ],
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final die in keptDice)
+                    RealisticDieWidget(
+                      die: die,
+                      size: dieSize,
+                      interactive: canToggleKeep,
+                      showPreFlipFace: controller.showingPreFlipEmbaixo,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        controller.toggleKeepDie(die.id);
+                      },
+                    ),
+                ],
+              ),
+            ],
+
+            // Subtle blue-pen divider separating Guardados from the newly revealed throw
+            if (hasBothZones)
+              Container(
+                width: 210,
+                height: 1.2,
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                color: PenTheme.inkBlue.withValues(alpha: 0.28),
+              ),
+
+            // Distinct zone 2: Newly rolled / unkept dice from under the cup
+            if (rolledDice.isNotEmpty) ...[
+              if (hasBothZones)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    'Jogada atual',
+                    style: PenTheme.handwriting(
+                      size: 13,
+                      color: PenTheme.inkBlueSoft,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final die in rolledDice)
+                      RealisticDieWidget(
+                        die: die,
+                        size: dieSize,
+                        interactive: canToggleKeep,
+                        showPreFlipFace: controller.showingPreFlipEmbaixo,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          controller.toggleKeepDie(die.id);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+
+            if (canToggleKeep)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  'Toque nos dados para guardar/soltar • ou toque na tabela para marcar',
+                  style: PenTheme.handwriting(
+                    size: 13,
+                    color: PenTheme.inkBlueSoft,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+          ],
+        ),
       );
     }
 

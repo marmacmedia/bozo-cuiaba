@@ -39,7 +39,7 @@ class BozoSoundService implements BozoSoundBackend {
     try {
       await _shakePlayer.setReleaseMode(ReleaseMode.loop);
       await _shakePlayer.setVolume(0.9);
-      await _shakePlayer.play(AssetSource('audio/cup_shake.wav'));
+      await _shakePlayer.play(AssetSource('audio/cup_shake.mp3'));
     } catch (_) {
       _isShakeLoopPlaying = false;
     }
