@@ -80,7 +80,7 @@ class _SetupScreenState extends State<SetupScreen> {
       final p1Initial = _initialManuallyEdited[0]
           ? _cleanInitial(_initialCtrls[0].text, fallbackInitial)
           : fallbackInitial;
-      final p1Name = rawName.isEmpty ? 'Você ($p1Initial)' : rawName;
+      final p1Name = rawName.isEmpty ? 'Você' : rawName;
       players.add(PlayerState(
         id: 'p1',
         name: p1Name,
@@ -101,7 +101,7 @@ class _SetupScreenState extends State<SetupScreen> {
         final init = _initialManuallyEdited[i]
             ? _cleanInitial(_initialCtrls[i].text, fallbackInitial)
             : fallbackInitial;
-        final name = rawName.isEmpty ? 'Jogador ${i + 1}' : rawName;
+        final name = rawName.isEmpty ? 'Jog. ${i + 1}' : rawName;
         players.add(PlayerState(
           id: 'p${i + 1}',
           name: name,
@@ -223,9 +223,9 @@ class _SetupScreenState extends State<SetupScreen> {
 
                 const SizedBox(height: 18),
 
-                // Player initials (marked above each `#` grid)
+                // Player names (displayed above each `#` grid, up to 7 chars + ellipsis)
                 Text(
-                  'Iniciais acima da tabela',
+                  'Jogadores na tabela',
                   style: PenTheme.handwriting(
                     size: 20,
                     weight: FontWeight.w700,

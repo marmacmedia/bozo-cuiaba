@@ -43,9 +43,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Player initials M and A are displayed above their grids
-    expect(find.text('M'), findsOneWidget);
-    expect(find.text('A'), findsOneWidget);
+    // Player names (up to 7 chars) are displayed above their grids instead of initials
+    expect(find.text('Maria'), findsOneWidget);
+    expect(find.text('André'), findsOneWidget);
 
     // Start shaking the cup
     await tester.tap(find.text('Sacudir Copo'));
@@ -82,8 +82,8 @@ void main() {
       MaterialApp(
         home: GameScreen(
           players: [
-            PlayerState(id: 'p1', name: 'Maria', initial: 'M'),
-            PlayerState(id: 'p2', name: 'André', initial: 'A'),
+            PlayerState(id: 'p1', name: 'Marcelo', initial: 'M'),
+            PlayerState(id: 'p2', name: 'Alexandre', initial: 'A'),
           ],
           mode: GameMode.playerVsPlayer,
           soundBackend: SilentSoundBackend(),
@@ -93,6 +93,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+
+    // 7-char name stays intact; >7-char name appends ellipsis after 7th char
+    expect(find.text('Marcelo'), findsOneWidget);
+    expect(find.text('Alexand…'), findsOneWidget);
 
     // Roll 1: shake -> slam -> swipe up on cup to lift!
     await tester.tap(find.text('Sacudir Copo'));

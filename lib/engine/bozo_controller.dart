@@ -52,7 +52,7 @@ class BozoController extends ChangeNotifier {
   String? _liveVoiceTranscript;
   int _falseEmbaixoDismissCount = 0;
 
-  static const Duration shakeGestureCooldown = Duration(seconds: 3);
+  static const Duration shakeGestureCooldown = Duration(seconds: 2);
   static const Duration defaultAutoSlamDelay = Duration(milliseconds: 1600);
   static const Duration defaultAutoLiftDelay = Duration(milliseconds: 650);
 
@@ -88,11 +88,11 @@ class BozoController extends ChangeNotifier {
   String? get liveVoiceTranscript => _liveVoiceTranscript;
   int get falseEmbaixoDismissCount => _falseEmbaixoDismissCount;
 
-  /// True during the 10-second post-slam guard that blocks accidental phone
+  /// True during the 2-second post-slam guard that blocks accidental phone
   /// accelerometer shakes (manual button taps still work immediately).
   bool get isShakeGestureCoolingDown => shakeCooldownSecondsRemaining > 0;
 
-  /// Whole seconds remaining (0..10) on the accidental-shake sensor guard.
+  /// Whole seconds remaining (0..2) on the accidental-shake sensor guard.
   int get shakeCooldownSecondsRemaining {
     final until = _shakeGestureCooldownUntil;
     if (until == null) return 0;
@@ -481,7 +481,7 @@ class BozoController extends ChangeNotifier {
   }
 
   /// Toggles whether a revealed die is kept on the table or returned to the cup
-  /// for the next throw. Keeping a die immediately clears the 3s shake cooldown
+  /// for the next throw. Keeping a die immediately clears the 2s shake cooldown
   /// so the player can shake again right away!
   void toggleKeepDie(int dieId) {
     if (!isHumanTurn) return;

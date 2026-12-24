@@ -6,7 +6,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 
 /// Listens to the phone's accelerometer so the player can:
 /// 1. Physically shake the device like a Bozó cup (`onShakeStart` / `onShakeEnd`),
-///    gated by [canShake] (which enforces the 10s post-slam cooldown against
+///    gated by [canShake] (which enforces the 2s post-slam cooldown against
 ///    accidental shakes).
 /// 2. Flick/lift the device upward when the cup is slammed on the table (`onLiftGesture`).
 ///
@@ -55,7 +55,7 @@ class PhoneShakeDetector {
             }
           }
 
-          // 2. Vigorous shaking gesture to rattle the cup (respecting 10s post-slam guard!)
+          // 2. Vigorous shaking gesture to rattle the cup (respecting 2s post-slam guard!)
           if (magnitude >= _shakeThreshold) {
             if (!_isShaking) {
               if (!canShake()) return;

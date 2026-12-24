@@ -265,7 +265,7 @@ class _GameScreenState extends State<GameScreen> {
                         style: PenTheme.handwriting(size: 18),
                       ),
                       subtitle: Text(
-                        'Trava de 3s após virar (zera na hora ao guardar um dado)',
+                        'Trava de 2s após virar (zera na hora ao guardar um dado)',
                         style: PenTheme.handwriting(
                           size: 14,
                           color: PenTheme.inkBlueSoft,
@@ -690,7 +690,7 @@ class _TabletopArea extends StatelessWidget {
             children: [
               for (final p in controller.players)
                 Text(
-                  '${p.initial}: ${p.totalScore} pts',
+                  '${p.shortDisplayName}: ${p.totalScore} pts',
                   style: PenTheme.handwriting(
                     size: 18,
                     weight: FontWeight.w700,

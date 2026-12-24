@@ -43,9 +43,9 @@ class PenScorecardGrid extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Player initial drawn above the grid (exactly like the M and A photo)
-        _InitialHeader(
-          initial: player.initial,
+        // Player name drawn above the grid (up to 7 chars + ellipsis if longer)
+        _PlayerNameHeader(
+          displayName: player.shortDisplayName,
           totalScore: player.totalScore,
           isActiveTurn: isActiveTurn,
           isBot: player.isBot,
@@ -97,66 +97,77 @@ class PenScorecardGrid extends StatelessWidget {
   }
 }
 
-class _InitialHeader extends StatelessWidget {
-  const _InitialHeader({
-    required this.initial,
+class _PlayerNameHeader extends StatelessWidget {
+  const _PlayerNameHeader({
+    required this.displayName,
     required this.totalScore,
     required this.isActiveTurn,
     required this.isBot,
   });
 
-  final String initial;
+  final String displayName;
   final int totalScore;
   final bool isActiveTurn;
   final bool isBot;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        CustomPaint(
-          painter: isActiveTurn ? _ActiveUnderlinePainter() : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  initial.toUpperCase(),
-                  style: PenTheme.initialScript(
-                    size: 34,
-                    color: isActiveTurn
-                        ? PenTheme.inkBlue
-                        : PenTheme.inkBlue.withValues(alpha: 0.65),
-                  ),
-                ),
-                if (isBot) ...[
-                  const SizedBox(width: 2),
-                  Text(
-                    'bot',
-                    style: PenTheme.handwriting(
-                      size: 12,
-                      color: PenTheme.inkBlueSoft,
+    return SizedBox(
+      height: 36,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            CustomPaint(
+              painter: isActiveTurn ? _ActiveUnderlinePainter() : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      displayName,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: PenTheme.initialScript(
+                        size: 27,
+                        color: isActiveTurn
+                            ? PenTheme.inkBlue
+                            : PenTheme.inkBlue.withValues(alpha: 0.65),
+                      ),
                     ),
-                  ),
-                ],
-              ],
+                    if (isBot) ...[
+                      const SizedBox(width: 3),
+                      Text(
+                        'bot',
+                        style: PenTheme.handwriting(
+                          size: 11,
+                          color: PenTheme.inkBlueSoft,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: 5),
+            Text(
+              '$totalScore',
+              style: PenTheme.handwriting(
+                size: 16,
+                weight: FontWeight.w600,
+                color: PenTheme.inkBlueSoft,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 6),
-        Text(
-          '$totalScore',
-          style: PenTheme.handwriting(
-            size: 16,
-            weight: FontWeight.w600,
-            color: PenTheme.inkBlueSoft,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

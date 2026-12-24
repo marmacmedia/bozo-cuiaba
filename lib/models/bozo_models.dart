@@ -207,6 +207,22 @@ class PlayerState {
   final bool isBot;
   final Map<BozoCategory, ScoreEntry> scores;
 
+  static const int maxShortDisplayNameLength = 7;
+
+  /// Compact player name for match UI labels (scorecard headers and end-of-match
+  /// summary): shows up to 7 characters as-is, or 7 characters followed by `…`
+  /// when longer than 7 characters.
+  String get shortDisplayName {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return initial.toUpperCase();
+    final codePoints = trimmed.runes.toList();
+    if (codePoints.length <= maxShortDisplayNameLength) return trimmed;
+    final prefix =
+        String.fromCharCodes(codePoints.take(maxShortDisplayNameLength))
+            .trimRight();
+    return '$prefix…';
+  }
+
   int get totalScore =>
       scores.values.fold(0, (sum, entry) => sum + entry.points);
 

@@ -248,7 +248,7 @@ void main() {
       expect(ctrl.winner?.initial, 'M');
     });
 
-    test('autoSlamCup=true automatically slams and lifts cup, starts 3s cooldown, and resets cooldown when keeping a die',
+    test('autoSlamCup=true automatically slams and lifts cup, starts 2s cooldown, and resets cooldown when keeping a die',
         () async {
       final ctrl = BozoController(
         players: [
@@ -275,12 +275,36 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 240));
       expect(ctrl.phase, TurnPhase.revealed);
       expect(ctrl.isShakeGestureCoolingDown, isTrue);
-      expect(ctrl.shakeCooldownSecondsRemaining, inInclusiveRange(2, 3));
+      expect(ctrl.shakeCooldownSecondsRemaining, inInclusiveRange(1, 2));
 
-      // Guarding any die immediately clears the 3s shake cooldown!
+      // Guarding any die immediately clears the 2s shake cooldown!
       ctrl.toggleKeepDie(0);
       expect(ctrl.isShakeGestureCoolingDown, isFalse);
       expect(ctrl.shakeCooldownSecondsRemaining, 0);
+    });
+
+    test('PlayerState.shortDisplayName keeps up to 7 chars and appends ellipsis above 7', () {
+      expect(
+        PlayerState(id: '1', name: 'Xômano', initial: 'X').shortDisplayName,
+        'Xômano',
+      );
+      expect(
+        PlayerState(id: '2', name: 'Marcelo', initial: 'M').shortDisplayName,
+        'Marcelo',
+      );
+      expect(
+        PlayerState(id: '3', name: 'Alexandre', initial: 'A').shortDisplayName,
+        'Alexand…',
+      );
+      expect(
+        PlayerState(id: '4', name: 'Carlos Eduardo', initial: 'C')
+            .shortDisplayName,
+        'Carlos…',
+      );
+      expect(
+        PlayerState(id: '5', name: '   ', initial: 'm').shortDisplayName,
+        'M',
+      );
     });
 
     test('autoSlamCup=false keeps shaking until manual slam and stays in cupDown until manual lift', () async {
