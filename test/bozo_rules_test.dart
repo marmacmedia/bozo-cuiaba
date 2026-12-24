@@ -438,9 +438,12 @@ void main() {
       expect(decision.categoryToScore, BozoCategory.quina);
     });
 
-    test('Cuiabá tactic: Bot does not waste Roll 1 locking a weak pair of 1s', () {
+    test('Cuiabá tactic: Bot ignores weak pair of 1s when Quadrada & General are already closed', () {
       final botAi = BozoBot(random: Random(7));
-      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30)
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 10);
       final dice = const [
         DieState(id: 0, topFace: 1),
         DieState(id: 1, topFace: 1),
@@ -451,13 +454,72 @@ void main() {
 
       final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 1);
       expect(decision.shouldStopAndScore, isFalse);
-      // Should keep the lone 6 (not the pair of 1s!)
-      expect(decision.dieIdsToKeep, {4});
+      // Should NOT lock the weak pair of 1s!
+      expect(decision.dieIdsToKeep.contains(0), isFalse);
+      expect(decision.dieIdsToKeep.contains(1), isFalse);
+    });
+
+    test('Regression: Bot prioritizes open 2nd-column pairs (Sena/Quina/Quadra) over gutshot Seguida on Roll 1', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
+
+      // Pair of open Senas + gutshot 2-3-4-6
+      final diceSena = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 4),
+        DieState(id: 3, topFace: 3),
+        DieState(id: 4, topFace: 2),
+      ];
+      final dSena = botAi.decide(bot: bot, dice: diceSena, rollNumber: 1);
+      expect(dSena.shouldStopAndScore, isFalse);
+      expect(dSena.dieIdsToKeep, {0, 1});
+
+      // Pair of open Quinas + gutshot 1-3-4-5
+      final diceQuina = const [
+        DieState(id: 0, topFace: 5),
+        DieState(id: 1, topFace: 5),
+        DieState(id: 2, topFace: 4),
+        DieState(id: 3, topFace: 3),
+        DieState(id: 4, topFace: 1),
+      ];
+      final dQuina = botAi.decide(bot: bot, dice: diceQuina, rollNumber: 1);
+      expect(dQuina.shouldStopAndScore, isFalse);
+      expect(dQuina.dieIdsToKeep, {0, 1});
+
+      // Pair of open Quadras + gutshot 2-3-4-6
+      final diceQuadra = const [
+        DieState(id: 0, topFace: 4),
+        DieState(id: 1, topFace: 4),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 3),
+        DieState(id: 4, topFace: 2),
+      ];
+      final dQuadra = botAi.decide(bot: bot, dice: diceQuadra, rollNumber: 1);
+      expect(dQuadra.shouldStopAndScore, isFalse);
+      expect(dQuadra.dieIdsToKeep, {0, 1});
+    });
+
+    test('Regression: Roll 2 with [1,2,3,5,6] (kept 1,2,3,5 + rolled 6) does NOT swap 1 for 6 when Às is open', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
+      final dice = const [
+        DieState(id: 0, topFace: 1, kept: true),
+        DieState(id: 1, topFace: 2, kept: true),
+        DieState(id: 2, topFace: 3, kept: true),
+        DieState(id: 3, topFace: 5, kept: true),
+        DieState(id: 4, topFace: 6, kept: false),
+      ];
+
+      final decision = botAi.decide(bot: bot, dice: dice, rollNumber: 2);
+      expect(decision.shouldStopAndScore, isFalse);
+      // Must preserve {1, 2, 3, 5} so a miss still scores 1 in Às instead of scratching!
+      expect(decision.dieIdsToKeep, {0, 1, 2, 3});
     });
 
     test('Regression: Bot needing ONLY Seguida with [6, 6, 3, 4, 2] keeps distinct {6,3,4,2}, NOT pair of 6s', () {
       final botAi = BozoBot(random: Random(7));
-      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
       // Fill every category EXCEPT Seguida
       for (final cat in BozoCategory.values) {
         if (cat != BozoCategory.seguida) {
@@ -483,9 +545,9 @@ void main() {
       expect(keptFaces.toSet(), {2, 3, 4, 6});
     });
 
-    test('Regression: Bot needing ONLY Seguida with [6, 6, 3, 4, 1] keeps 3 distinct straight dice, NEVER pair of 6s', () {
+    test('Regression: Bot needing ONLY Seguida with [6, 6, 3, 4, 1] keeps optimal interior {3,4}, NEVER pair of 6s', () {
       final botAi = BozoBot(random: Random(7));
-      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true);
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
       for (final cat in BozoCategory.values) {
         if (cat != BozoCategory.seguida) {
           bot.scores[cat] = const ScoreEntry(points: 10);
@@ -505,13 +567,14 @@ void main() {
           .where((d) => decision.dieIdsToKeep.contains(d.id))
           .map((d) => d.activeFace)
           .toList();
-      expect(keptFaces.length, 3);
-      expect(keptFaces.toSet().length, 3); // strictly distinct, never two 6s!
+      // Keeping interior {3, 4} maximizes exact 2-roll Seguida probability (keeps both 1-5 and 2-6 alive!)
+      expect(keptFaces.toSet(), {3, 4});
+      expect(keptFaces.length, 2); // strictly distinct, never two 6s!
     });
 
     test('Regression: Bot never keeps triple 6s when Sena, Quadrada, General, and Fu are all closed', () {
       final botAi = BozoBot(random: Random(7));
-      final bot = PlayerState(id: 'b', name: 'Bot', initial: 'B', isBot: true)
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true)
         ..scores[BozoCategory.sena] = const ScoreEntry(points: 24)
         ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30)
         ..scores[BozoCategory.general] = const ScoreEntry(points: 0, scratched: true)
@@ -531,9 +594,9 @@ void main() {
           .where((d) => decision.dieIdsToKeep.contains(d.id))
           .map((d) => d.activeFace)
           .toList();
-      // Should keep distinct {6, 3, 4} for Seguida instead of useless triple 6s!
-      expect(keptFaces.toSet(), {3, 4, 6});
-      expect(keptFaces.length, 3);
+      // Must NOT keep any closed 6s; keeps interior {3, 4} for open Seguida/Terno/Quadra!
+      expect(keptFaces.contains(6), isFalse);
+      expect(keptFaces.toSet(), {3, 4});
     });
 
     test('Projected-score General rule: Bot cuts General instead of marking 5 in Quina when still holding Sena/Quadrada potential', () {

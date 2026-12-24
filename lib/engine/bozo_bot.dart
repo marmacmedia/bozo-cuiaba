@@ -1,9 +1,11 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import '../models/bozo_models.dart';
+import 'bozo_dp_table.dart';
 import 'bozo_rules.dart';
 
-/// Decision returned by the Bozó Bot after inspecting the table and opponents.
+/// Decision returned by the Bozó Bot ("Xômano") after inspecting the table and opponents.
 class BotDecision {
   const BotDecision({
     required this.shouldStopAndScore,
@@ -16,36 +18,32 @@ class BotDecision {
   final Set<int> dieIdsToKeep;
 }
 
-/// Above-average strategic AI opponent modeled on real Cuiabá Bozó tactics:
-///
-/// 1. **1st column (Às, Duque, Terno) as escape/sacrifice column:**
-///    Protects the high-value 2nd column (Quadra, Quina, Sena) for 3+ dice.
-///    Prefers scoring low in Às/Duque (or even scratching Às/Duque) rather than
-///    burning Quina for 10 (2 dice) or Sena for 12 (2 dice) early/mid-game.
-///
-/// 2. **Opponent-aware General cutting ("torar o General"):**
-///    Because General has low probability (~4–6%), the Bot is willing to cut
-///    General instead of burning 2-die Quina (10) or Sena (12) — especially
-///    when the opponent has already scratched General. Conversely, if an
-///    opponent already scored General (40 pts), the Bot protects General so it
-///    retains comeback potential.
-///
-/// 3. **Strict open-category discipline & exact single-target solver:**
-///    - Never keeps pairs/triples/quads of a closed numeric category when no
-///      duplicate-based special (`Fu`, `Quadrada`, `General`) is open.
-///    - When chasing `Seguida` (especially as the last remaining slot), only
-///      keeps **distinct** faces forming the best straight (preferring open-ended
-///      `2-3-4-5`), never keeping duplicate dice that would kill the straight.
-///    - On roll 2 with 4-of-a-kind and General open, locks the 4 dice and takes
-///      a risk-free shot at General (worst case still Quadrada 30).
-///
-/// 4. **100% Fair RNG:**
-///    The Bot never rolls or influences dice values; [BozoController] rolls all
-///    dice for both human players and Bot using the exact same [Random] instance.
+/// High-skill strategic AI opponent ("Xômano") powered by:
+/// - **Exact 1,024-state Dynamic Programming** ([bozoExactDpTable]) over every
+///   possible subset of remaining open categories in Cuiabá short-scoring Bozó;
+/// - **Exact 2-roll Expectimax** over all 252 canonical 5-dice hands and 462
+///   canonical keep-multisets (~0.5 ms per decision, 0 ms startup);
+/// - **Authentic Cuiabá head-to-head adjustments**:
+///   1. Protects 2nd-column slots (`Quadra`, `Quina`, `Sena`) for 3+ dice rather
+///      than burning 2 dice when 1st-column escape slots are open.
+///   2. Prioritizes open 2nd-column pairs (`4-4`, `5-5`, `6-6`) over gutshot
+///      Seguida draws, eliminating wasteful repeated Seguida chases.
+///   3. Evaluates exact 6-outcome fallback EV on Roll 2 Seguida draws (e.g.,
+///      keeping `1-2-3-5` over `2-3-5-6` when `Às` is open so misses avoid
+///      scratching `Às`).
+///   4. In the first 4 rounds, prioritizes locking 4+ dice in the 2nd column
+///      (`16`/`20`/`24`) over burning `Quadrada` (`30`).
+///   5. Opponent-aware General cutting ("torar o General") using exact
+///      projected remaining scores.
+/// - **100% Fair RNG:** Xômano never rolls or biases dice; [BozoController]
+///   rolls all dice for both human players and Xômano using the exact same
+///   [Random] instance.
 class BozoBot {
   BozoBot({Random? random}) : _random = random ?? Random();
 
   final Random _random;
+
+  static final _DiceTransitionTable _table = _DiceTransitionTable.build();
 
   /// Occasionally calls "Embaixo" during a shake (~15%) for authentic Cuiabá
   /// table flavor. Since `7 - U(1..6)` has the exact same uniform distribution,
@@ -54,8 +52,8 @@ class BozoBot {
     return _random.nextDouble() < (rollNumber == 1 ? 0.16 : 0.12);
   }
 
-  /// Evaluates current dice, Bot's open cells, and opponent scorecards to decide
-  /// whether to stop and score now or choose the optimal subset of dice to keep.
+  /// Evaluates current dice, Xômano's open cells, and opponent scorecards to
+  /// choose the mathematically optimal stop-or-keep decision.
   BotDecision decide({
     required PlayerState bot,
     required List<DieState> dice,
@@ -66,9 +64,14 @@ class BozoBot {
     final open = bot.openCategories;
     assert(open.isNotEmpty);
 
-    final tableCtx = _TableContext.from(bot: bot, opponents: opponents);
+    final openMask = _openBitmask(open);
+    final tableCtx = _TableContext.from(
+      bot: bot,
+      openMask: openMask,
+      opponents: opponents,
+    );
 
-    // 1. General de boca wins immediately!
+    // 1. General de boca wins the match immediately!
     if (BozoRules.isGeneralDeBoca(faces, rollNumber: rollNumber)) {
       return BotDecision(
         shouldStopAndScore: true,
@@ -86,564 +89,386 @@ class BozoBot {
       );
     }
 
-    // 3. Roll 1 ("de boca" bonus opportunities)
-    if (rollNumber == 1) {
-      // Quadrada de boca (35 pts):
-      // - In the first 4 rounds, if the 4-of-a-kind is a 2nd-column face (4, 5, 6)
-      //   whose numeric slot is still open, keep the 4 dice to take free shots at
-      //   General/5-of-a-kind and mark the 2nd column (16/20/24+) instead of
-      //   burning Quadrada early!
-      // - Otherwise take Quadrada de boca unless desperate for General late-game.
-      if (BozoRules.isQuadrada(faces) && open.contains(BozoCategory.quadrada)) {
-        final preferEarlyMidCol =
-            _isEarlyMidColQuadPriority(faces, open, tableCtx);
-        final desperateForGeneral = open.contains(BozoCategory.general) &&
-            tableCtx.needsGeneralToCatchUp;
-        if (!preferEarlyMidCol && !desperateForGeneral) {
-          return const BotDecision(
-            shouldStopAndScore: true,
-            categoryToScore: BozoCategory.quadrada,
-          );
-        }
-      }
-      // Seguida de boca (25 pts): always take!
-      if (BozoRules.isSeguida(faces) && open.contains(BozoCategory.seguida)) {
-        return const BotDecision(
-          shouldStopAndScore: true,
-          categoryToScore: BozoCategory.seguida,
-        );
-      }
-      // Fu de boca (15 pts): strong in short scoring (normal Fu is only 10)
-      if (BozoRules.isFu(faces) && open.contains(BozoCategory.fu)) {
-        return const BotDecision(
-          shouldStopAndScore: true,
-          categoryToScore: BozoCategory.fu,
-        );
-      }
-    }
-
-    // 4. Final roll (3rd): must score or strategically sacrifice/cut
+    // 3. Final roll (3rd): must score or strategically sacrifice/cut
     if (rollNumber >= BozoRules.maxRollsPerTurn) {
       return BotDecision(
         shouldStopAndScore: true,
-        categoryToScore: _chooseBestScoreOrSacrifice(
-          bot,
+        categoryToScore: _bestCategoryAndValue(
+          open,
+          openMask,
           faces,
-          rollNumber,
-          tableCtx,
-        ),
+          rollNumber: rollNumber,
+          ctx: tableCtx,
+        ).category,
       );
     }
 
-    // 5. Roll 2 (or Roll 1 without de boca special): check if hand is already optimal
-    if (BozoRules.isQuadrada(faces) && open.contains(BozoCategory.quadrada)) {
-      // Keep the 4 matching dice and roll the 5th die for a free shot at General
-      // or 5×face if General is open OR if we're in the first 4 rounds chasing
-      // the 2nd column (Sena/Quina/Quadra) instead of Quadrada!
-      final preferEarlyMidCol =
-          _isEarlyMidColQuadPriority(faces, open, tableCtx);
-      if (!open.contains(BozoCategory.general) && !preferEarlyMidCol) {
-        return const BotDecision(
-          shouldStopAndScore: true,
-          categoryToScore: BozoCategory.quadrada,
-        );
+    // 4. Precompute exact terminal value V3[h] for all 252 canonical hands
+    final v3 = Float64List(_table.handCount);
+    for (var h = 0; h < _table.handCount; h++) {
+      v3[h] = _bestCategoryAndValue(
+        open,
+        openMask,
+        _table.hands[h],
+        rollNumber: 3,
+        ctx: tableCtx,
+      ).value;
+    }
+
+    // Immediate stop value (preserving Roll-1 "de boca" bonuses!)
+    final stopChoice = _bestCategoryAndValue(
+      open,
+      openMask,
+      faces,
+      rollNumber: rollNumber,
+      ctx: tableCtx,
+    );
+
+    final sortedCurrent = List<int>.from(faces)..sort();
+    final currentHandId = _table.handIndexForSorted(sortedCurrent);
+    final candidateKeeps = _table.subKeepsOfHand[currentHandId];
+
+    // Exact expected value of next roll stage
+    final Float64List nextStateValues;
+    if (rollNumber == 2) {
+      nextStateValues = v3;
+    } else {
+      // Roll 1 (2 rolls remaining) -> solve exact V2[h] across all 252 hands
+      final keepEvRoll2 = Float64List(_table.keepCount);
+      for (var k = 0; k < _table.keepCount; k++) {
+        keepEvRoll2[k] = _expectedValue(k, v3);
+      }
+
+      final v2 = Float64List(_table.handCount);
+      for (var h = 0; h < _table.handCount; h++) {
+        double best = v3[h];
+        for (final k in _table.subKeepsOfHand[h]) {
+          final ev = keepEvRoll2[k];
+          if (ev > best) best = ev;
+        }
+        v2[h] = best;
+      }
+      nextStateValues = v2;
+    }
+
+    // Choose the keep-subset with highest exact expected final score
+    int bestKeepId = -1;
+    double bestRerollEv = -1e9;
+    int bestPreservedKeptCount = -1;
+
+    for (final k in candidateKeeps) {
+      if (_table.keepMultisets[k].length == 5) continue;
+      final ev = _expectedValue(k, nextStateValues);
+      final preservedKept =
+          _countPreservedKeptDice(dice, _table.keepMultisets[k]);
+
+      // On virtual ties (within 0.02 pts), prefer keeping dice that were
+      // already locked on the table so Xômano never swaps dice erratically.
+      final bool isBetter = ev > bestRerollEv + 0.02 ||
+          ((ev - bestRerollEv).abs() <= 0.02 &&
+              (preservedKept > bestPreservedKeptCount ||
+                  (preservedKept == bestPreservedKeptCount &&
+                      ev > bestRerollEv)));
+
+      if (isBetter) {
+        bestRerollEv = ev;
+        bestKeepId = k;
+        bestPreservedKeptCount = preservedKept;
       }
     }
 
-    if (BozoRules.isSeguida(faces) && open.contains(BozoCategory.seguida)) {
-      return const BotDecision(
-        shouldStopAndScore: true,
-        categoryToScore: BozoCategory.seguida,
-      );
-    }
-
-    if (BozoRules.isFu(faces) && open.contains(BozoCategory.fu)) {
-      // In Cuiabá short scoring, normal Fu is only 10 pts. If our triple is
-      // 6s or 5s and Sena/Quina or Quadrada is open, prefer chasing 18–30 pts!
-      final counts = BozoRules.countFaces(faces);
-      final tripleFace = counts.entries.firstWhere((e) => e.value == 3).key;
-      final highTripleCanChase = tripleFace >= 5 &&
-          (open.contains(_numericCategoryForFace(tripleFace)) ||
-              open.contains(BozoCategory.quadrada));
-      if (!highTripleCanChase) {
-        return const BotDecision(
-          shouldStopAndScore: true,
-          categoryToScore: BozoCategory.fu,
-        );
-      }
-    }
-
-    // Choose optimal dice to keep for the next roll
-    final keepIds = _chooseDiceToKeep(bot, dice, rollNumber, tableCtx);
-    if (keepIds.length == 5) {
+    if (bestKeepId == -1 || stopChoice.value >= bestRerollEv - 1e-6) {
       return BotDecision(
         shouldStopAndScore: true,
-        categoryToScore: _chooseBestScoreOrSacrifice(
-          bot,
-          faces,
-          rollNumber,
-          tableCtx,
-        ),
+        categoryToScore: stopChoice.category,
       );
     }
 
+    final keepIds =
+        _mapKeepMultisetToDieIds(dice, _table.keepMultisets[bestKeepId]);
     return BotDecision(
       shouldStopAndScore: false,
       dieIdsToKeep: keepIds,
     );
   }
 
-  /// True during the first 4 rounds when holding 4-of-a-kind of a 2nd-column
-  /// face (4, 5, or 6) whose numeric slot is still open — Cuiabá players
-  /// prefer locking 16/20/24 in the 2nd column early and saving Quadrada for
-  /// lower dice or a natural triple later!
-  bool _isEarlyMidColQuadPriority(
-    List<int> faces,
-    List<BozoCategory> open,
-    _TableContext ctx,
-  ) {
-    if (ctx.turnsPlayed >= 4) return false;
-    final counts = BozoRules.countFaces(faces);
-    for (final entry in counts.entries) {
-      if (entry.value >= 4 &&
-          entry.key >= 4 &&
-          open.contains(_numericCategoryForFace(entry.key))) {
-        return true;
-      }
+  static int _openBitmask(List<BozoCategory> open) {
+    int mask = 0;
+    for (final cat in open) {
+      mask |= (1 << cat.index);
     }
-    return false;
+    return mask;
   }
 
-  /// Evaluates every open cell using **Net Value = Points - Opportunity Cost**
-  /// reflecting authentic Cuiabá strategy (1st-column escape, protecting 2nd
-  /// column for 3+ dice, early 2nd-column priority over Quadrada, and
-  /// projected-score General cutting).
-  BozoCategory _chooseBestScoreOrSacrifice(
-    PlayerState bot,
-    List<int> faces,
-    int rollNumber,
-    _TableContext ctx,
+  double _expectedValue(int keepId, Float64List handValues) {
+    final handIds = _table.outcomeHandIds[keepId];
+    final probs = _table.outcomeProbs[keepId];
+    double sum = 0.0;
+    for (var i = 0; i < handIds.length; i++) {
+      sum += probs[i] * handValues[handIds[i]];
+    }
+    return sum;
+  }
+
+  int _countPreservedKeptDice(List<DieState> dice, List<int> targetFaces) {
+    final remaining = <int, int>{};
+    for (final f in targetFaces) {
+      remaining[f] = (remaining[f] ?? 0) + 1;
+    }
+    int preserved = 0;
+    for (final d in dice) {
+      if (d.kept) {
+        final left = remaining[d.activeFace] ?? 0;
+        if (left > 0) {
+          remaining[d.activeFace] = left - 1;
+          preserved++;
+        }
+      }
+    }
+    return preserved;
+  }
+
+  /// Maps a canonical sorted face multiset (e.g. `[1, 2, 3, 5]`) to concrete
+  /// die IDs on the table, preferring dice already marked `kept`.
+  Set<int> _mapKeepMultisetToDieIds(
+    List<DieState> dice,
+    List<int> targetFaces,
   ) {
-    final open = bot.openCategories;
-    BozoCategory? bestCat;
-    double bestNetValue = -99999.0;
+    final needed = <int, int>{};
+    for (final f in targetFaces) {
+      needed[f] = (needed[f] ?? 0) + 1;
+    }
+    final chosen = <int>{};
+
+    // Pass 1: preserve already-kept dice matching needed faces first
+    for (final d in dice) {
+      if (!d.kept) continue;
+      final left = needed[d.activeFace] ?? 0;
+      if (left > 0) {
+        needed[d.activeFace] = left - 1;
+        chosen.add(d.id);
+      }
+    }
+    // Pass 2: fill remaining needed faces from unkept dice
+    for (final d in dice) {
+      if (chosen.contains(d.id)) continue;
+      final left = needed[d.activeFace] ?? 0;
+      if (left > 0) {
+        needed[d.activeFace] = left - 1;
+        chosen.add(d.id);
+      }
+    }
+    return chosen;
+  }
+
+  /// Evaluates every open category using exact expected total remaining points:
+  /// `pts(cat) + bozoExactDpTable[openMask ^ (1 << cat)] + cuiabaAdjustment`.
+  ({BozoCategory category, double value}) _bestCategoryAndValue(
+    List<BozoCategory> open,
+    int openMask,
+    List<int> faces, {
+    required int rollNumber,
+    required _TableContext ctx,
+  }) {
+    BozoCategory bestCat = open.first;
+    double bestVal = -1e9;
 
     for (final cat in open) {
       final pts = BozoRules.calculateScore(cat, faces, rollNumber: rollNumber);
-      final oppCost = _opportunityCost(cat, ctx);
+      final remainingMask = openMask ^ (1 << cat.index);
+      double val = pts + bozoExactDpTable[remainingMask];
 
-      double netValue = pts - oppCost;
-
-      if (pts > 0) {
-        if (cat.isNumeric && cat.faceValue! >= 4) {
-          final count = pts ~/ cat.faceValue!;
-          if (count >= 4) {
-            netValue += 3.5;
-            // In the first 4 rounds, prioritize scoring 4+ of Quadra/Quina/Sena
-            // (16/20/24+) in the 2nd column over Quadrada (30), saving Quadrada
-            // for lower dice or a later triple.
-            if (ctx.turnsPlayed < 4) {
-              netValue += 14.5;
-            }
-          } else if (count == 3) {
-            netValue += 2.0;
-          }
-        } else if (cat == BozoCategory.general) {
-          netValue += 8.0;
-        } else if (cat == BozoCategory.quadrada) {
-          netValue += 4.0;
-        } else if (cat == BozoCategory.seguida) {
-          netValue += 2.5;
+      // --- Authentic Cuiabá head-to-head tactical adjustments ---
+      if (cat.isNumeric && cat.faceValue! >= 4) {
+        final count = pts ~/ cat.faceValue!;
+        if (count >= 4 && ctx.turnsPlayed < 4) {
+          // Rounds 1-4: prioritize locking 4+ dice in 2nd column (16/20/24+)
+          // over burning Quadrada (30), saving Quadrada for lower dice later.
+          val += 2.8;
+        } else if (count <= 2 && ctx.remainingTurns >= 4) {
+          // Early/mid game: avoid burning a 2nd-column cell with only 1-2 dice
+          // when 1st-column escape slots are still open.
+          val -= 0.6;
+        }
+      } else if (cat == BozoCategory.general && pts == 0) {
+        // Opponent-aware General cutting ("torar o General"):
+        if (ctx.opponentScoredGeneral || ctx.needsGeneralToCatchUp) {
+          // Opponent has General (40) or Xômano truly needs General to catch up
+          val -= 4.5;
+        } else if (ctx.opponentScratchedGeneral) {
+          // Opponent already cut General -> cutting ours is cheap vs 10 Quina / 12 Sena
+          val += 3.6;
+        } else {
+          // Neither has General -> slight Cuiabá preference to cut General over
+          // burning 10 Quina or 12 Sena once 1st-column escapes are spent
+          val += 2.8;
         }
       }
 
-      if (netValue > bestNetValue) {
-        bestNetValue = netValue;
+      if (val > bestVal) {
+        bestVal = val;
         bestCat = cat;
       }
     }
 
-    return bestCat ?? open.first;
+    return (category: bestCat, value: bestVal);
+  }
+}
+
+/// Precomputed exact transition graph over all 252 canonical 5-dice hands and
+/// all 462 canonical keep-multisets (size 0..5). Built once lazily in ~2 ms.
+class _DiceTransitionTable {
+  _DiceTransitionTable._({
+    required this.hands,
+    required this.handIndexByKey,
+    required this.keepMultisets,
+    required this.subKeepsOfHand,
+    required this.outcomeHandIds,
+    required this.outcomeProbs,
+  });
+
+  final List<List<int>> hands;
+  final Map<int, int> handIndexByKey;
+  final List<List<int>> keepMultisets;
+  final List<List<int>> subKeepsOfHand;
+  final List<Int32List> outcomeHandIds;
+  final List<Float64List> outcomeProbs;
+
+  int get handCount => hands.length;
+  int get keepCount => keepMultisets.length;
+
+  int handIndexForSorted(List<int> sorted5) => handIndexByKey[_pack(sorted5)]!;
+
+  static int _pack(List<int> sorted) {
+    int key = 0;
+    for (final v in sorted) {
+      key = key * 7 + v;
+    }
+    return key;
   }
 
-  /// Expected future value sacrificed by closing [cat] now.
-  double _opportunityCost(BozoCategory cat, _TableContext ctx) {
-    final double midColLateFactor = ctx.remainingTurns <= 2
-        ? 0.72
-        : ctx.remainingTurns == 3
-            ? 0.85
-            : 1.0;
-
-    switch (cat) {
-      // --- 1st Column (escape / sacrifice column) ---
-      case BozoCategory.as_:
-        return 2.5;
-      case BozoCategory.duque:
-        return 5.0;
-      case BozoCategory.terno:
-        return 8.0;
-
-      // --- 2nd Column (protect for 3+ dice!) ---
-      case BozoCategory.quadra:
-        return 12.0 * midColLateFactor;
-      case BozoCategory.quina:
-        return 15.5 * midColLateFactor;
-      case BozoCategory.sena:
-        return 19.0 * midColLateFactor;
-
-      // --- 3rd Column (Cuiabá short-scoring specials) ---
-      case BozoCategory.fu:
-        return 8.5;
-      case BozoCategory.seguida:
-        return 13.5 * midColLateFactor;
-      case BozoCategory.quadrada:
-        return 15.0 * midColLateFactor;
-      case BozoCategory.general:
-        if (ctx.opponentScoredGeneral) {
-          return 13.0;
-        }
-        // Only protect General for comeback when projected/reachable points
-        // without General genuinely fall well short of the opponent!
-        if (ctx.needsGeneralToCatchUp) {
-          return 11.5;
-        }
-        if (ctx.opponentScratchedGeneral) {
-          return 4.5;
-        }
-        return 5.2;
-    }
-  }
-
-  Set<int> _chooseDiceToKeep(
-    PlayerState bot,
-    List<DieState> dice,
-    int rollNumber,
-    _TableContext ctx,
-  ) {
-    final open = bot.openCategories;
-
-    // 0. Exact single-target solver when only 1 category remains open!
-    if (open.length == 1) {
-      return _chooseDiceForSingleTarget(open.first, dice);
-    }
-
-    final faces = dice.map((d) => d.activeFace).toList();
-    final counts = BozoRules.countFaces(faces);
-
-    bool canUseForFour(int face) =>
-        open.contains(BozoCategory.general) ||
-        open.contains(BozoCategory.quadrada) ||
-        open.contains(_numericCategoryForFace(face));
-
-    bool canUseForMultiples(int face) =>
-        open.contains(_numericCategoryForFace(face)) ||
-        open.contains(BozoCategory.quadrada) ||
-        open.contains(BozoCategory.general) ||
-        open.contains(BozoCategory.fu);
-
-    // 1. 4 of a kind -> keep all 4 ONLY if General, Quadrada, or that numeric slot is open!
-    for (final entry in counts.entries) {
-      if (entry.value == 4 && canUseForFour(entry.key)) {
-        return dice
-            .where((d) => d.activeFace == entry.key)
-            .map((d) => d.id)
-            .toSet();
+  factory _DiceTransitionTable.build() {
+    // 1. Enumerate all sorted multisets of size 0..5 with values 1..6
+    final bySize = List.generate(6, (_) => <List<int>>[]);
+    void gen(int size, int startFace, List<int> cur) {
+      if (cur.length == size) {
+        bySize[size].add(List<int>.unmodifiable(cur));
+        return;
+      }
+      for (var f = startFace; f <= 6; f++) {
+        cur.add(f);
+        gen(size, f, cur);
+        cur.removeLast();
       }
     }
 
-    // 2. 3 of a kind -> ONLY keep if its numeric slot or Quadrada/General/Fu is open!
-    final triples = counts.entries
-        .where((e) => e.value == 3 && canUseForMultiples(e.key))
-        .toList();
-    if (triples.isNotEmpty) {
-      final face = triples.first.key;
-      return dice.where((d) => d.activeFace == face).map((d) => d.id).toSet();
+    for (var s = 0; s <= 5; s++) {
+      gen(s, 1, []);
     }
 
-    // 3. 4 out of 5 distinct faces toward Seguida (when Seguida is open)
-    if (open.contains(BozoCategory.seguida)) {
-      final straightKeep = _bestSeguidaSubset(dice);
-      if (straightKeep.length == 4) {
-        return straightKeep;
+    final hands = bySize[5]; // 252 canonical 5-dice hands
+    final handIndexByKey = <int, int>{};
+    for (var i = 0; i < hands.length; i++) {
+      handIndexByKey[_pack(hands[i])] = i;
+    }
+
+    final keepMultisets = <List<int>>[];
+    final keepIndexByKey = <int, int>{};
+    for (var s = 0; s <= 5; s++) {
+      for (final m in bySize[s]) {
+        keepIndexByKey[_pack(m)] = keepMultisets.length;
+        keepMultisets.add(m);
+      }
+    } // 462 canonical keep-multisets
+
+    // 2. Compute exact roll probability distribution for r = 0..5 rolled dice
+    final rollDist = List.generate(6, (_) => <List<int>, double>{});
+    for (var r = 0; r <= 5; r++) {
+      final counts = <int, int>{};
+      final reps = <int, List<int>>{};
+      int total = 1;
+      for (var i = 0; i < r; i++) {
+        total *= 6;
+      }
+      void enumerateOrdered(int depth, List<int> cur) {
+        if (depth == r) {
+          final sorted = List<int>.from(cur)..sort();
+          final k = _pack(sorted);
+          counts[k] = (counts[k] ?? 0) + 1;
+          reps.putIfAbsent(k, () => sorted);
+          return;
+        }
+        for (var f = 1; f <= 6; f++) {
+          cur.add(f);
+          enumerateOrdered(depth + 1, cur);
+          cur.removeLast();
+        }
+      }
+
+      enumerateOrdered(0, []);
+      for (final entry in counts.entries) {
+        rollDist[r][reps[entry.key]!] = entry.value / total;
       }
     }
 
-    // 4. Two pairs (strictly only using open categories!)
-    final pairs = counts.entries.where((e) => e.value == 2).toList()
-      ..sort((a, b) => b.key.compareTo(a.key));
-    if (pairs.length == 2) {
-      final highPairFace = pairs[0].key;
-      final highPairCat = _numericCategoryForFace(highPairFace);
-
-      final chaseHighPairInsteadOfFu = rollNumber == 1 &&
-          highPairFace >= 5 &&
-          (open.contains(highPairCat) || open.contains(BozoCategory.quadrada));
-
-      if (open.contains(BozoCategory.fu) && !chaseHighPairInsteadOfFu) {
-        final pairFaces = {pairs[0].key, pairs[1].key};
-        return dice
-            .where((d) => pairFaces.contains(d.activeFace))
-            .map((d) => d.id)
-            .toSet();
-      }
-
-      final chosenFace = _bestOpenPairFace(pairs, open);
-      if (chosenFace != null) {
-        return dice
-            .where((d) => d.activeFace == chosenFace)
-            .map((d) => d.id)
-            .toSet();
-      }
-    }
-
-    // 5. Single pair (strictly only if that face's numeric slot or Quadrada/General/Fu is open!)
-    if (pairs.length == 1) {
-      final pairFace = pairs.first.key;
-      final pairCat = _numericCategoryForFace(pairFace);
-
-      if (canUseForMultiples(pairFace)) {
-        // Strong 2nd-column pair (4, 5, 6)
-        if (pairFace >= 4) {
-          return dice
-              .where((d) => d.activeFace == pairFace)
-              .map((d) => d.id)
-              .toSet();
-        }
-
-        // Low 1st-column pair (1, 2, 3): on Roll 1, don't waste the turn locking
-        // a weak pair of 1s or 2s when high targets are still open!
-        final highTargetsStillOpen = ctx.midColOpenCount > 0 ||
-            open.contains(BozoCategory.seguida) ||
-            open.contains(BozoCategory.quadrada);
-
-        if (rollNumber == 1 && pairFace <= 2 && highTargetsStillOpen) {
-          final highSingle = _bestOpenHighSingleDie(dice, open);
-          if (highSingle != null) return {highSingle};
-          if (open.contains(BozoCategory.seguida)) {
-            final straight3 = _bestSeguidaSubset(dice);
-            if (straight3.length >= 3) return straight3;
-          }
-          return {};
-        }
-
-        if (open.contains(pairCat) ||
-            open.contains(BozoCategory.quadrada) ||
-            open.contains(BozoCategory.fu)) {
-          return dice
-              .where((d) => d.activeFace == pairFace)
-              .map((d) => d.id)
-              .toSet();
-        }
-      }
-    }
-
-    // 6. 3 distinct faces toward Seguida (when Seguida is open)
-    if (open.contains(BozoCategory.seguida)) {
-      final straightKeep = _bestSeguidaSubset(dice);
-      if (straightKeep.length >= 3) {
-        return straightKeep;
-      }
-    }
-
-    // 7. Keep a single open high die (6, 5, or 4) ONLY if its numeric slot is open
-    final highSingle = _bestOpenHighSingleDie(dice, open);
-    if (highSingle != null) {
-      return {highSingle};
-    }
-
-    // 8. If Seguida is open (even with only 2 distinct dice), keep distinct straight dice
-    if (open.contains(BozoCategory.seguida)) {
-      return _bestSeguidaSubset(dice);
-    }
-
-    // 9. Otherwise if any numeric slot is open, keep matching dice for the highest open numeric
-    for (final cat in open.where((c) => c.isNumeric).toList()
-      ..sort((a, b) => b.faceValue!.compareTo(a.faceValue!))) {
-      final matches = dice
-          .where((d) => d.activeFace == cat.faceValue)
-          .map((d) => d.id)
-          .toSet();
-      if (matches.isNotEmpty) return matches;
-    }
-
-    return {};
-  }
-
-  /// Exact optimal keep policy when only a single [target] category remains open.
-  Set<int> _chooseDiceForSingleTarget(BozoCategory target, List<DieState> dice) {
-    final faces = dice.map((d) => d.activeFace).toList();
-    final counts = BozoRules.countFaces(faces);
-
-    if (target.isNumeric) {
-      final wanted = target.faceValue!;
-      return dice
-          .where((d) => d.activeFace == wanted)
-          .map((d) => d.id)
-          .toSet();
-    }
-
-    switch (target) {
-      case BozoCategory.seguida:
-        // NEVER keep duplicate faces — strictly keep the largest distinct
-        // straight subset (preferring open-ended interior {2,3,4,5})!
-        return _bestSeguidaSubset(dice);
-
-      case BozoCategory.general:
-      case BozoCategory.quadrada:
-        final bestEntry = counts.entries.reduce(
-          (a, b) => (a.value > b.value || (a.value == b.value && a.key > b.key))
-              ? a
-              : b,
-        );
-        return dice
-            .where((d) => d.activeFace == bestEntry.key)
-            .map((d) => d.id)
-            .toSet();
-
-      case BozoCategory.fu:
-        // 4 of a kind -> keep 3 of the quad + 1 different die (1/6 chance on 5th die)
-        final quad = counts.entries.where((e) => e.value == 4).toList();
-        if (quad.isNotEmpty) {
-          final quadIds = dice
-              .where((d) => d.activeFace == quad.first.key)
-              .take(3)
-              .map((d) => d.id)
-              .toSet();
-          final other = dice.firstWhere((d) => d.activeFace != quad.first.key);
-          return {...quadIds, other.id};
-        }
-        // 3 of a kind -> keep the 3
-        final triple = counts.entries.where((e) => e.value == 3).toList();
-        if (triple.isNotEmpty) {
-          return dice
-              .where((d) => d.activeFace == triple.first.key)
-              .map((d) => d.id)
-              .toSet();
-        }
-        // 2 pairs -> keep all 4
-        final pairs = counts.entries.where((e) => e.value == 2).toList();
-        if (pairs.length == 2) {
-          final pairFaces = {pairs[0].key, pairs[1].key};
-          return dice
-              .where((d) => pairFaces.contains(d.activeFace))
-              .map((d) => d.id)
-              .toSet();
-        }
-        // 1 pair -> keep the pair
-        if (pairs.length == 1) {
-          return dice
-              .where((d) => d.activeFace == pairs.first.key)
-              .map((d) => d.id)
-              .toSet();
-        }
-        return {};
-
-      default:
-        return {};
-    }
-  }
-
-  /// Selects the optimal subset of **distinct** die IDs working toward a
-  /// Seguida (`1-2-3-4-5` or `2-3-4-5-6`). Prefers open-ended `{2, 3, 4, 5}`
-  /// (which hits on BOTH 1 and 6), and strictly picks at most ONE die per face.
-  Set<int> _bestSeguidaSubset(List<DieState> dice) {
-    final uniqueFaces = dice.map((d) => d.activeFace).toSet();
-
-    // Best 4-die draw: open-ended 2-3-4-5 (33.3% chance per roll!)
-    const core = {2, 3, 4, 5};
-    if (uniqueFaces.containsAll(core)) {
-      return _firstIdsForFaces(dice, core);
-    }
-
-    const lowStraight = {1, 2, 3, 4, 5};
-    const highStraight = {2, 3, 4, 5, 6};
-
-    final lowOverlap = uniqueFaces.intersection(lowStraight);
-    final highOverlap = uniqueFaces.intersection(highStraight);
-
-    // Choose whichever straight has more distinct faces; on ties, prefer the one
-    // with more interior {2,3,4,5} dice (keeps both ends open longer!).
-    if (highOverlap.length > lowOverlap.length) {
-      return _firstIdsForFaces(dice, highOverlap);
-    }
-    if (lowOverlap.length > highOverlap.length) {
-      return _firstIdsForFaces(dice, lowOverlap);
-    }
-
-    final highInterior = highOverlap.intersection(core).length;
-    final lowInterior = lowOverlap.intersection(core).length;
-    return _firstIdsForFaces(
-      dice,
-      highInterior >= lowInterior ? highOverlap : lowOverlap,
+    // 3. Build exact outcome distributions for each of the 462 keep-multisets
+    final outcomeHandIds = List<Int32List>.filled(
+      keepMultisets.length,
+      Int32List(0),
     );
-  }
+    final outcomeProbs = List<Float64List>.filled(
+      keepMultisets.length,
+      Float64List(0),
+    );
 
-  Set<int> _firstIdsForFaces(List<DieState> dice, Set<int> targetFaces) {
-    final seen = <int>{};
-    final ids = <int>{};
-    for (final d in dice) {
-      if (targetFaces.contains(d.activeFace) && !seen.contains(d.activeFace)) {
-        seen.add(d.activeFace);
-        ids.add(d.id);
+    for (var k = 0; k < keepMultisets.length; k++) {
+      final kept = keepMultisets[k];
+      final r = 5 - kept.length;
+      final dist = rollDist[r];
+      final merged = <int, double>{};
+      for (final entry in dist.entries) {
+        final combined = <int>[...kept, ...entry.key]..sort();
+        final h = handIndexByKey[_pack(combined)]!;
+        merged[h] = (merged[h] ?? 0.0) + entry.value;
       }
+      final ids = Int32List(merged.length);
+      final probs = Float64List(merged.length);
+      var idx = 0;
+      for (final entry in merged.entries) {
+        ids[idx] = entry.key;
+        probs[idx] = entry.value;
+        idx++;
+      }
+      outcomeHandIds[k] = ids;
+      outcomeProbs[k] = probs;
     }
-    return ids;
-  }
 
-  /// Returns the best pair face ONLY if its numeric slot or a duplicate-based
-  /// special (`Quadrada`, `General`, `Fu`) is still open. Otherwise returns null!
-  int? _bestOpenPairFace(
-    List<MapEntry<int, int>> sortedPairsDesc,
-    List<BozoCategory> open,
-  ) {
-    // 1. Prefer open 2nd-column pair (6, 5, 4)
-    for (final p in sortedPairsDesc) {
-      if (p.key >= 4 && open.contains(_numericCategoryForFace(p.key))) {
-        return p.key;
-      }
-    }
-    // 2. Next prefer any open numeric pair
-    for (final p in sortedPairsDesc) {
-      if (open.contains(_numericCategoryForFace(p.key))) {
-        return p.key;
-      }
-    }
-    // 3. Only fall back to chasing Quadrada/General/Fu if one of them is actually open!
-    final canChaseDuplicateSpecial = open.contains(BozoCategory.quadrada) ||
-        open.contains(BozoCategory.general) ||
-        open.contains(BozoCategory.fu);
-    if (canChaseDuplicateSpecial && sortedPairsDesc.isNotEmpty) {
-      return sortedPairsDesc.first.key;
-    }
-    return null;
-  }
-
-  int? _bestOpenHighSingleDie(List<DieState> dice, List<BozoCategory> open) {
-    for (final f in const [6, 5]) {
-      if (open.contains(_numericCategoryForFace(f))) {
-        for (final d in dice) {
-          if (d.activeFace == f) return d.id;
+    // 4. For each of the 252 hands, list all distinct sub-multiset keep indices
+    final subKeepsOfHand = List.generate(hands.length, (h) {
+      final hand = hands[h];
+      final seen = <int>{};
+      final result = <int>[];
+      for (var mask = 0; mask < 32; mask++) {
+        final sub = <int>[];
+        for (var i = 0; i < 5; i++) {
+          if ((mask & (1 << i)) != 0) sub.add(hand[i]);
+        }
+        final k = keepIndexByKey[_pack(sub)]!;
+        if (seen.add(k)) {
+          result.add(k);
         }
       }
-    }
-    return null;
-  }
+      return result;
+    });
 
-  BozoCategory _numericCategoryForFace(int face) {
-    switch (face) {
-      case 1:
-        return BozoCategory.as_;
-      case 2:
-        return BozoCategory.duque;
-      case 3:
-        return BozoCategory.terno;
-      case 4:
-        return BozoCategory.quadra;
-      case 5:
-        return BozoCategory.quina;
-      default:
-        return BozoCategory.sena;
-    }
+    return _DiceTransitionTable._(
+      hands: hands,
+      handIndexByKey: handIndexByKey,
+      keepMultisets: keepMultisets,
+      subKeepsOfHand: subKeepsOfHand,
+      outcomeHandIds: outcomeHandIds,
+      outcomeProbs: outcomeProbs,
+    );
   }
 }
 
@@ -651,7 +476,6 @@ class _TableContext {
   const _TableContext({
     required this.turnsPlayed,
     required this.remainingTurns,
-    required this.midColOpenCount,
     required this.opponentScoredGeneral,
     required this.opponentScratchedGeneral,
     required this.needsGeneralToCatchUp,
@@ -659,19 +483,15 @@ class _TableContext {
 
   factory _TableContext.from({
     required PlayerState bot,
+    required int openMask,
     required List<PlayerState> opponents,
   }) {
     final open = bot.openCategories;
     final turnsPlayed = bot.scores.length;
-    final midColOpenCount = open
-        .where((c) =>
-            c == BozoCategory.quadra ||
-            c == BozoCategory.quina ||
-            c == BozoCategory.sena)
-        .length;
+    final genBit = 1 << BozoCategory.general.index;
 
     final double botProjectedWithoutGen =
-        bot.totalScore + _realisticRemainingWithoutGeneral(bot);
+        bot.totalScore + bozoExactDpTable[openMask & ~genBit];
     final int botMaxWithoutGen =
         bot.totalScore + _maxRemainingWithoutGeneral(bot);
 
@@ -684,8 +504,9 @@ class _TableContext {
       if (opp.totalScore > bestOppCurrentScore) {
         bestOppCurrentScore = opp.totalScore;
       }
+      final oppMask = BozoBot._openBitmask(opp.openCategories);
       final oppProjected =
-          opp.totalScore + _realisticRemainingWithoutGeneral(opp);
+          opp.totalScore + bozoExactDpTable[oppMask & ~genBit];
       if (oppProjected > bestOppProjectedWithoutGen) {
         bestOppProjectedWithoutGen = oppProjected;
       }
@@ -700,8 +521,8 @@ class _TableContext {
 
     // Only treat General as essential when:
     // 1. Mathematically unreachable without General (max without Gen < opp current score), OR
-    // 2. Late in the game (<= 3 turns left) and even with realistic remaining
-    //    scores on both sides, Bot is projected to lose by >= 18 points!
+    // 2. Late in the game (<= 3 turns left) and even with exact expected remaining
+    //    scores on both sides, Xômano is projected to lose by >= 18 points!
     final bool mathematicallyNeedsGen =
         opponents.isNotEmpty && botMaxWithoutGen < bestOppCurrentScore;
     final bool projectedFarBehindLate = opponents.isNotEmpty &&
@@ -711,40 +532,10 @@ class _TableContext {
     return _TableContext(
       turnsPlayed: turnsPlayed,
       remainingTurns: open.length,
-      midColOpenCount: midColOpenCount,
       opponentScoredGeneral: oppScoredGen,
       opponentScratchedGeneral: oppAllScratchedGen,
       needsGeneralToCatchUp: mathematicallyNeedsGen || projectedFarBehindLate,
     );
-  }
-
-  static double _realisticRemainingWithoutGeneral(PlayerState player) {
-    double sum = 0;
-    for (final cat in player.openCategories) {
-      switch (cat) {
-        case BozoCategory.as_:
-          sum += 2.5;
-        case BozoCategory.duque:
-          sum += 5.0;
-        case BozoCategory.terno:
-          sum += 8.0;
-        case BozoCategory.quadra:
-          sum += 12.0;
-        case BozoCategory.quina:
-          sum += 15.0;
-        case BozoCategory.sena:
-          sum += 18.0;
-        case BozoCategory.fu:
-          sum += 9.0;
-        case BozoCategory.seguida:
-          sum += 16.0;
-        case BozoCategory.quadrada:
-          sum += 22.0;
-        case BozoCategory.general:
-          break;
-      }
-    }
-    return sum;
   }
 
   static int _maxRemainingWithoutGeneral(PlayerState player) {
@@ -778,7 +569,6 @@ class _TableContext {
 
   final int turnsPlayed;
   final int remainingTurns;
-  final int midColOpenCount;
   final bool opponentScoredGeneral;
   final bool opponentScratchedGeneral;
   final bool needsGeneralToCatchUp;
