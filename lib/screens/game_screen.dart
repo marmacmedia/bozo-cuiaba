@@ -428,6 +428,25 @@ class _GameScreenState extends State<GameScreen> {
                         s.copyWith(deBocaOnAnyFullCupRoll: v),
                       ),
                     ),
+                    SwitchListTile(
+                      dense: true,
+                      activeThumbColor: PenTheme.inkBlue,
+                      title: Text(
+                        'Vitória automática com 3 Generais',
+                        style: PenTheme.handwriting(size: 18),
+                      ),
+                      subtitle: Text(
+                        '1 na casa General + 2 nas casas de 1 a 6 vence na hora',
+                        style: PenTheme.handwriting(
+                          size: 14,
+                          color: PenTheme.inkBlueSoft,
+                        ),
+                      ),
+                      value: s.winByThreeGenerals,
+                      onChanged: (v) => _ctrl.updateSettings(
+                        s.copyWith(winByThreeGenerals: v),
+                      ),
+                    ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -899,23 +918,38 @@ class _TabletopArea extends StatelessWidget {
 
   Widget _buildTableContent(TurnPhase phase, List<DieState> keptDice) {
     if (phase == TurnPhase.gameOver) {
+      final winnerLabel = controller.winner?.winnerDisplayName ?? '';
+      final bool specialInstantWin =
+          controller.wonByGeneralDeBoca || controller.wonByThreeGenerals;
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(
             controller.wonByGeneralDeBoca
                 ? '★ GENERAL DE BOCA! ★'
-                : controller.isTie
-                    ? 'Empate!'
-                    : 'Vitória de ${controller.winner?.name ?? ''}!',
+                : controller.wonByThreeGenerals
+                    ? '★ 3 GENERAIS! ★'
+                    : controller.isTie
+                        ? 'Empate!'
+                        : 'Vitória de $winnerLabel!',
             style: PenTheme.initialScript(
-              size: 34,
-              color: controller.wonByGeneralDeBoca
-                  ? PenTheme.inkGold
-                  : PenTheme.inkBlue,
+              size: 32,
+              color: specialInstantWin ? PenTheme.inkGold : PenTheme.inkBlue,
             ),
             textAlign: TextAlign.center,
           ),
+          if (specialInstantWin && winnerLabel.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Vitória de $winnerLabel!',
+              style: PenTheme.handwriting(
+                size: 19,
+                weight: FontWeight.w700,
+                color: PenTheme.inkBlueDark,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
           const SizedBox(height: 6),
           Wrap(
             spacing: 12,

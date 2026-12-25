@@ -235,12 +235,36 @@ class PlayerState {
 
   static const int maxShortDisplayNameLength = 7;
 
+  static String _firstCharUpper(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '?';
+    return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  }
+
+  /// Builds the `"A/B"` initials label for a doubles team when no custom team
+  /// name was provided.
+  static String formatTeamInitials(String firstMember, String secondMember) {
+    return '${_firstCharUpper(firstMember)}/${_firstCharUpper(secondMember)}';
+  }
+
+  /// Winner announcement name:
+  /// - Doubles team: `"NomeJogador1 e NomeJogador2"`
+  /// - Individual player / Bot: `[name]`
+  String get winnerDisplayName =>
+      isTeam ? '${memberNames[0]} e ${memberNames[1]}' : name;
+
   /// Compact player/team name for match UI labels (scorecard headers and
   /// end-of-match summary): shows up to 7 characters as-is, or 7 characters
   /// followed by `…` when longer than 7 characters.
+  /// If a doubles team has no custom name, falls back to `"A/B"`.
   String get shortDisplayName {
     final trimmed = name.trim();
-    if (trimmed.isEmpty) return initial.toUpperCase();
+    if (trimmed.isEmpty) {
+      if (isTeam) {
+        return formatTeamInitials(memberNames[0], memberNames[1]);
+      }
+      return initial.toUpperCase();
+    }
     final codePoints = trimmed.runes.toList();
     if (codePoints.length <= maxShortDisplayNameLength) return trimmed;
     final prefix =
@@ -289,6 +313,7 @@ class BozoSettings {
     this.strictVoiceMatch = false,
     this.strictQuadradaExactlyFour = false,
     this.deBocaOnAnyFullCupRoll = false,
+    this.winByThreeGenerals = false,
   });
 
   final bool soundEnabled;
@@ -314,6 +339,10 @@ class BozoSettings {
   /// last-column categories whenever all 5 dice were shaken inside the cup.
   final bool deBocaOnAnyFullCupRoll;
 
+  /// Optional rule: automatic match victory when a player or doubles team scores
+  /// 3 Generals in the same match (1 in the General cell + 2 in numeric cells 1..6).
+  final bool winByThreeGenerals;
+
   BozoSettings copyWith({
     bool? soundEnabled,
     bool? shakeSensorEnabled,
@@ -323,6 +352,7 @@ class BozoSettings {
     bool? strictVoiceMatch,
     bool? strictQuadradaExactlyFour,
     bool? deBocaOnAnyFullCupRoll,
+    bool? winByThreeGenerals,
   }) {
     return BozoSettings(
       soundEnabled: soundEnabled ?? this.soundEnabled,
@@ -335,6 +365,7 @@ class BozoSettings {
           strictQuadradaExactlyFour ?? this.strictQuadradaExactlyFour,
       deBocaOnAnyFullCupRoll:
           deBocaOnAnyFullCupRoll ?? this.deBocaOnAnyFullCupRoll,
+      winByThreeGenerals: winByThreeGenerals ?? this.winByThreeGenerals,
     );
   }
 }

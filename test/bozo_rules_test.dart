@@ -1221,4 +1221,201 @@ void main() {
       expect(decision.dieIdsToKeep, isEmpty);
     });
   });
+
+  group('Doubles display names (A/B & winner names) and 3-Generals automatic victory', () {
+    void rollAndLift(BozoController ctrl) {
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+    }
+
+    test('Doubles team without custom name formats as A/B and announces both player names on victory', () {
+      final unnamedTeam = PlayerState(
+        id: 't1',
+        name: '',
+        initial: 'M',
+        memberNames: const ['Marcelo', 'André'],
+      );
+      expect(unnamedTeam.shortDisplayName, 'M/A');
+      expect(unnamedTeam.winnerDisplayName, 'Marcelo e André');
+
+      final namedTeam = PlayerState(
+        id: 't2',
+        name: 'Cuiabá',
+        initial: 'C',
+        memberNames: const ['João', 'Pedro'],
+      );
+      expect(namedTeam.shortDisplayName, 'Cuiabá');
+      expect(namedTeam.winnerDisplayName, 'João e Pedro');
+      expect(PlayerState.formatTeamInitials('ana', 'bruno'), 'A/B');
+    });
+
+    test('BozoRules.hasThreeGeneralsVictory requires General (40) + at least 2 numeric Generals (1..6)', () {
+      // 1) General (40) + Sena (30) + Duque (10) -> TRUE!
+      final valid = PlayerState(id: 'p1', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 30)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 10);
+      expect(BozoRules.hasThreeGeneralsVictory(valid), isTrue);
+
+      // 2) General (40) + Sena (30) + Quadra (16 = only 4 fours) -> FALSE!
+      final onlyTwo = PlayerState(id: 'p2', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 30)
+        ..scores[BozoCategory.quadra] = const ScoreEntry(points: 16);
+      expect(BozoRules.hasThreeGeneralsVictory(onlyTwo), isFalse);
+
+      // 3) 3 numeric Generals WITHOUT General cell scored (scratched) -> FALSE!
+      final noGeneralCell = PlayerState(id: 'p3', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] =
+            const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 5)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 10)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 15);
+      expect(BozoRules.hasThreeGeneralsVictory(noGeneralCell), isFalse);
+
+      // 4) General (40) + Sena (30) + Quadrada (30) -> FALSE (Quadrada is not 1..6)!
+      final withQuadrada = PlayerState(id: 'p4', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 30)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 30);
+      expect(BozoRules.hasThreeGeneralsVictory(withQuadrada), isFalse);
+    });
+
+    test('Individual match wins immediately on 3rd General when winByThreeGenerals=true (not when false)', () {
+      PlayerState makeNearWinner() =>
+          PlayerState(id: 'p1', name: 'Marcelo', initial: 'M')
+            ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+            ..scores[BozoCategory.sena] = const ScoreEntry(points: 30);
+
+      // Enabled: rolling five 2s and scoring Duque (10) wins immediately!
+      final enabledCtrl = BozoController(
+        players: [
+          makeNearWinner(),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          winByThreeGenerals: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([1, 1, 1, 1, 1]), // Five 2s
+      );
+      addTearDown(enabledCtrl.dispose);
+
+      rollAndLift(enabledCtrl);
+      enabledCtrl.scoreCategory(BozoCategory.duque);
+
+      expect(enabledCtrl.phase, TurnPhase.gameOver);
+      expect(enabledCtrl.wonByThreeGenerals, isTrue);
+      expect(enabledCtrl.winner?.name, 'Marcelo');
+      expect(enabledCtrl.statusMessage, contains('Vitória de Marcelo'));
+
+      // Disabled: scoring Duque (10) does NOT end match early
+      final disabledCtrl = BozoController(
+        players: [
+          makeNearWinner(),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          winByThreeGenerals: false,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([1, 1, 1, 1, 1]),
+      );
+      addTearDown(disabledCtrl.dispose);
+
+      rollAndLift(disabledCtrl);
+      disabledCtrl.scoreCategory(BozoCategory.duque);
+
+      expect(disabledCtrl.phase, TurnPhase.readyToShake);
+      expect(disabledCtrl.wonByThreeGenerals, isFalse);
+      expect(disabledCtrl.currentPlayerIndex, 1);
+    });
+
+    test('Doubles match wins immediately on 1st partner 3rd General and announces both partner names', () {
+      final team1 = PlayerState(
+        id: 't1',
+        name: 'M/A',
+        initial: 'M',
+        memberNames: const ['Marcelo', 'André'],
+      )
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+        ..scores[BozoCategory.quina] = const ScoreEntry(points: 25);
+
+      final team2 = PlayerState(
+        id: 't2',
+        name: 'J/P',
+        initial: 'J',
+        memberNames: const ['João', 'Pedro'],
+      );
+
+      final ctrl = BozoController(
+        players: [team1, team2],
+        mode: GameMode.doubles,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          winByThreeGenerals: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([2, 2, 2, 2, 2]), // Five 3s -> Terno (15) = 3rd General!
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.terno);
+
+      expect(ctrl.phase, TurnPhase.gameOver);
+      expect(ctrl.wonByThreeGenerals, isTrue);
+      expect(ctrl.winner?.winnerDisplayName, 'Marcelo e André');
+      expect(ctrl.statusMessage, contains('Vitória de Marcelo e André'));
+    });
+
+    test('BozoBot immediately claims winning 3rd General over Quadrada and chases 4-of-a-kind for 3rd General', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true)
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 30);
+
+      // 1) Holding five 2s with Duque & Quadrada open -> picks Duque (10 = instant win) over Quadrada (30)!
+      final fiveTwos = const [
+        DieState(id: 0, topFace: 2),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 2),
+        DieState(id: 3, topFace: 2),
+        DieState(id: 4, topFace: 2),
+      ];
+      final winNow = botAi.decide(
+        bot: bot,
+        dice: fiveTwos,
+        rollNumber: 2,
+        winByThreeGenerals: true,
+      );
+      expect(winNow.shouldStopAndScore, isTrue);
+      expect(winNow.categoryToScore, BozoCategory.duque);
+
+      // 2) Holding four 2s on Roll 1 -> keeps four 2s to chase 3rd General instead of stopping for 35 Quadrada de boca!
+      final fourTwos = const [
+        DieState(id: 0, topFace: 2),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 2),
+        DieState(id: 3, topFace: 2),
+        DieState(id: 4, topFace: 5),
+      ];
+      final chaseThird = botAi.decide(
+        bot: bot,
+        dice: fourTwos,
+        rollNumber: 1,
+        winByThreeGenerals: true,
+      );
+      expect(chaseThird.shouldStopAndScore, isFalse);
+      expect(chaseThird.dieIdsToKeep, {0, 1, 2, 3});
+    });
+  });
 }

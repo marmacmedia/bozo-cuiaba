@@ -22,6 +22,7 @@ class _SetupScreenState extends State<SetupScreen> {
   EmbaixoInputMode _embaixoMode = EmbaixoInputMode.voiceAndButton;
   bool _strictQuadradaExactlyFour = false;
   bool _deBocaOnAnyFullCupRoll = false;
+  bool _winByThreeGenerals = false;
 
   static const List<String> _defaultInitials = ['M', 'A', 'J', 'C'];
 
@@ -116,11 +117,14 @@ class _SetupScreenState extends State<SetupScreen> {
       // Up to 2 human-only doubles teams (no bot participation)
       for (var t = 0; t < 2; t++) {
         final rawTeam = _teamNameCtrls[t].text.trim();
-        final teamName = rawTeam.isEmpty ? 'Dupla ${t + 1}' : rawTeam;
         final m1Raw = _doublesMemberCtrls[t * 2].text.trim();
         final m2Raw = _doublesMemberCtrls[t * 2 + 1].text.trim();
         final m1 = m1Raw.isEmpty ? 'Jog. ${t * 2 + 1}' : m1Raw;
         final m2 = m2Raw.isEmpty ? 'Jog. ${t * 2 + 2}' : m2Raw;
+        final autoInitialsLabel = (m1Raw.isEmpty && m2Raw.isEmpty)
+            ? 'J${t * 2 + 1}/J${t * 2 + 2}'
+            : PlayerState.formatTeamInitials(m1, m2);
+        final teamName = rawTeam.isEmpty ? autoInitialsLabel : rawTeam;
         players.add(PlayerState(
           id: 'team_${t + 1}',
           name: teamName,
@@ -155,6 +159,7 @@ class _SetupScreenState extends State<SetupScreen> {
             embaixoInputMode: _embaixoMode,
             strictQuadradaExactlyFour: _strictQuadradaExactlyFour,
             deBocaOnAnyFullCupRoll: _deBocaOnAnyFullCupRoll,
+            winByThreeGenerals: _winByThreeGenerals,
           ),
         ),
       ),
@@ -595,6 +600,31 @@ class _SetupScreenState extends State<SetupScreen> {
                         onChanged: (v) =>
                             setState(() => _deBocaOnAnyFullCupRoll = v),
                       ),
+                      Divider(
+                        height: 1,
+                        color: PenTheme.inkBlue.withValues(alpha: 0.16),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        activeThumbColor: PenTheme.inkBlue,
+                        title: Text(
+                          'Vitória automática com 3 Generais',
+                          style: PenTheme.handwriting(
+                            size: 17,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '1 na casa General + 2 nas casas de 1 a 6 vence na hora',
+                          style: PenTheme.handwriting(
+                            size: 13,
+                            color: PenTheme.inkBlueSoft,
+                          ),
+                        ),
+                        value: _winByThreeGenerals,
+                        onChanged: (v) =>
+                            setState(() => _winByThreeGenerals = v),
+                      ),
                     ],
                   ),
                 ),
@@ -628,7 +658,8 @@ class _SetupScreenState extends State<SetupScreen> {
                         '• Fu: 10 (15 de boca)  • Seguida: 20 (25 de boca)\n'
                         '• Quadrada${_strictQuadradaExactlyFour ? ' (só 4 iguais)' : ''}: 30 (35 de boca)  • General: 40\n'
                         '• General de boca (se General aberto): vence na hora!'
-                        '${_deBocaOnAnyFullCupRoll ? '\n• De boca: vale em qualquer jogada com os 5 dados no copo' : ''}',
+                        '${_deBocaOnAnyFullCupRoll ? '\n• De boca: vale em qualquer jogada com os 5 dados no copo' : ''}'
+                        '${_winByThreeGenerals ? '\n• 3 Generais (General + 2 em 1–6): vence na hora!' : ''}',
                         style: PenTheme.handwriting(
                           size: 15,
                           color: PenTheme.inkBlueDark.withValues(alpha: 0.85),

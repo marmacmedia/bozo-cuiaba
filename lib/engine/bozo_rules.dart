@@ -108,6 +108,46 @@ class BozoRules {
     return deBoca && isGeneral(faces);
   }
 
+  /// True if [entry] represents a General (5 identical dice) recorded in
+  /// [category]: 40 pts in [BozoCategory.general] or `5 * faceValue` in Às..Sena.
+  static bool isGeneralScoreInCategory(
+    BozoCategory category,
+    ScoreEntry? entry,
+  ) {
+    if (entry == null || entry.scratched) return false;
+    if (category == BozoCategory.general) {
+      return entry.points == generalPoints;
+    }
+    if (category.isNumeric) {
+      return entry.points == category.faceValue! * 5;
+    }
+    return false;
+  }
+
+  /// Counts how many numeric cells (Às..Sena) of [player] have a 5-of-a-kind General.
+  static int countNumericGenerals(PlayerState player) {
+    int count = 0;
+    for (final cat in BozoCategory.values) {
+      if (cat.isNumeric && isGeneralScoreInCategory(cat, player.scores[cat])) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// True when [player] has achieved automatic victory via 3 Generals in the
+  /// same match: 1 General in [BozoCategory.general] AND at least 2 Generals
+  /// in numeric cells (Às..Sena).
+  static bool hasThreeGeneralsVictory(PlayerState player) {
+    if (!isGeneralScoreInCategory(
+      BozoCategory.general,
+      player.scores[BozoCategory.general],
+    )) {
+      return false;
+    }
+    return countNumericGenerals(player) >= 2;
+  }
+
   /// Computes the points earned for [category] given [faces] and [rollNumber].
   /// Returns 0 if the dice do not satisfy [category].
   static int calculateScore(

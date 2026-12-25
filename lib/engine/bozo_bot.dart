@@ -61,6 +61,7 @@ class BozoBot {
     List<PlayerState> opponents = const [],
     bool strictQuadradaExactlyFour = false,
     bool deBocaOnAnyFullCupRoll = false,
+    bool winByThreeGenerals = false,
     bool? isCurrentRollDeBoca,
   }) {
     final faces = dice.map((d) => d.activeFace).toList();
@@ -76,6 +77,7 @@ class BozoBot {
       openMask: openMask,
       opponents: opponents,
       deBocaOnAnyFullCupRoll: deBocaOnAnyFullCupRoll,
+      winByThreeGenerals: winByThreeGenerals,
     );
 
     // 1. General de boca wins the match immediately ONLY when General is open!
@@ -84,6 +86,25 @@ class BozoBot {
         shouldStopAndScore: true,
         categoryToScore: BozoCategory.general,
       );
+    }
+
+    // 1b. Completing 3 Generals (1 in General + 2 in Às..Sena) wins immediately!
+    if (winByThreeGenerals && BozoRules.isGeneral(faces)) {
+      for (final cat in open) {
+        final pts = BozoRules.calculateScore(
+          cat,
+          faces,
+          rollNumber: rollNumber,
+          isDeBoca: currentIsDeBoca,
+          strictQuadradaExactlyFour: strictQuadradaExactlyFour,
+        );
+        if (tableCtx.completesThreeGenerals(cat, pts)) {
+          return BotDecision(
+            shouldStopAndScore: true,
+            categoryToScore: cat,
+          );
+        }
+      }
     }
 
     // 2. General made on any roll and General is open -> take 40 pts immediately
@@ -353,8 +374,10 @@ class BozoBot {
       final remainingMask = openMask ^ (1 << cat.index);
       double val = pts + bozoExactDpTable[remainingMask];
 
-      // Desperate late-game comeback mode (rounds 8-10 when de boca is required to win)
-      if (ctx.onlyDeBocaCanWinNow) {
+      if (ctx.completesThreeGenerals(cat, pts)) {
+        val = ctx.onlyDeBocaCanWinNow ? 1200.0 + pts : val + 250.0;
+      } else if (ctx.onlyDeBocaCanWinNow) {
+        // Desperate late-game comeback mode (rounds 8-10 when de boca is required to win)
         if (cat == BozoCategory.general &&
             isDeBoca &&
             BozoRules.isGeneral(faces)) {
@@ -585,6 +608,9 @@ class _TableContext {
     required this.onlyDeBocaCanWinNow,
     required this.botCurrentScore,
     required this.bestOppCurrentScore,
+    required this.winByThreeGenerals,
+    required this.botHasGeneralCell,
+    required this.botNumericGenerals,
   });
 
   factory _TableContext.from({
@@ -592,12 +618,18 @@ class _TableContext {
     required int openMask,
     required List<PlayerState> opponents,
     required bool deBocaOnAnyFullCupRoll,
+    required bool winByThreeGenerals,
   }) {
     final open = bot.openCategories;
     final turnsPlayed = bot.scores.length;
     final genBit = 1 << BozoCategory.general.index;
     final bool generalOpen = open.contains(BozoCategory.general);
     final bool hasOpenSpecial = open.any((c) => c.isSpecial);
+    final bool botHasGeneralCell = BozoRules.isGeneralScoreInCategory(
+      BozoCategory.general,
+      bot.scores[BozoCategory.general],
+    );
+    final int botNumericGenerals = BozoRules.countNumericGenerals(bot);
 
     final double botProjected = bot.totalScore + bozoExactDpTable[openMask];
     final double botProjectedWithoutGen =
@@ -690,7 +722,24 @@ class _TableContext {
       onlyDeBocaCanWinNow: onlyDeBocaCanWinNow,
       botCurrentScore: bot.totalScore,
       bestOppCurrentScore: bestOppCurrentScore,
+      winByThreeGenerals: winByThreeGenerals,
+      botHasGeneralCell: botHasGeneralCell,
+      botNumericGenerals: botNumericGenerals,
     );
+  }
+
+  /// True if scoring [pts] in [cat] immediately wins the match via 3 Generals.
+  bool completesThreeGenerals(BozoCategory cat, int pts) {
+    if (!winByThreeGenerals || pts <= 0) return false;
+    if (cat == BozoCategory.general) {
+      return pts == BozoRules.generalPoints && botNumericGenerals >= 2;
+    }
+    if (cat.isNumeric) {
+      return botHasGeneralCell &&
+          botNumericGenerals >= 1 &&
+          pts == cat.faceValue! * 5;
+    }
+    return false;
   }
 
   static int _maxRemaining(
@@ -736,4 +785,7 @@ class _TableContext {
   final bool onlyDeBocaCanWinNow;
   final int botCurrentScore;
   final int bestOppCurrentScore;
+  final bool winByThreeGenerals;
+  final bool botHasGeneralCell;
+  final int botNumericGenerals;
 }

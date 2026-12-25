@@ -66,6 +66,7 @@ class BozoController extends ChangeNotifier {
   // Match conclusion state
   PlayerState? _winner;
   bool _wonByGeneralDeBoca = false;
+  bool _wonByThreeGenerals = false;
   bool _isTie = false;
   String _statusMessage = 'Segure para sacudir o copo';
   DateTime? _shakeStartedAt;
@@ -125,6 +126,7 @@ class BozoController extends ChangeNotifier {
 
   PlayerState? get winner => _winner;
   bool get wonByGeneralDeBoca => _wonByGeneralDeBoca;
+  bool get wonByThreeGenerals => _wonByThreeGenerals;
   bool get isTie => _isTie;
   String get statusMessage => _statusMessage;
 
@@ -578,9 +580,11 @@ class BozoController extends ChangeNotifier {
     _currentTeamMemberIndex = 0;
     _winner = _players[_currentPlayerIndex];
     _wonByGeneralDeBoca = true;
+    _wonByThreeGenerals = false;
     _isTie = false;
     _phase = TurnPhase.gameOver;
-    _statusMessage = '🏆 GENERAL DE BOCA! ${_winner!.name} venceu na hora!';
+    _statusMessage =
+        '🏆 GENERAL DE BOCA! Vitória de ${_winner!.winnerDisplayName}!';
     if (_winner!.isBot) {
       _sound.playDefeat();
     } else {
@@ -593,7 +597,8 @@ class BozoController extends ChangeNotifier {
   ///
   /// In doubles mode:
   /// - 1st partner submits a provisional score (even a scratch) and passes the cup
-  ///   to the 2nd partner of the same team.
+  ///   to the 2nd partner of the same team — unless the score immediately wins
+  ///   via 3 Generals (when enabled), in which case the team wins immediately.
   /// - 2nd partner finalizes the round: selecting a DIFFERENT cell commits the 2nd
   ///   partner's score/scratch (discarding the provisional); selecting the SAME
   ///   cell as the provisional commits whichever partner got the higher score there.
@@ -626,7 +631,18 @@ class BozoController extends ChangeNotifier {
     );
 
     // Doubles mode: 1st partner stores provisional entry & passes to 2nd partner
+    // (unless this entry immediately completes 3 Generals for instant victory!)
     if (isDoubles && _currentTeamMemberIndex == 0) {
+      if (_settings.winByThreeGenerals) {
+        final previewScores = Map<BozoCategory, ScoreEntry>.from(player.scores)
+          ..[category] = currentEntry;
+        final previewTeam = player.copyWith(scores: previewScores);
+        if (BozoRules.hasThreeGeneralsVictory(previewTeam)) {
+          _commitFinalScore(category, currentEntry);
+          return;
+        }
+      }
+
       final firstRoller = activeRollerName;
       _provisionalScore = ProvisionalScore(
         category: category,
@@ -700,6 +716,14 @@ class BozoController extends ChangeNotifier {
       _sound.playPenWrite();
     }
 
+    // Optional rule: automatic victory upon completing 3 Generals in the match
+    // (1 in General cell + 2 in numeric cells 1..6)!
+    if (_settings.winByThreeGenerals &&
+        BozoRules.hasThreeGeneralsVictory(_players[_currentPlayerIndex])) {
+      _concludeMatchByThreeGenerals(_players[_currentPlayerIndex]);
+      return;
+    }
+
     // Check if all players/teams finished all 10 categories
     if (_players.every((p) => p.isComplete)) {
       _concludeMatchByPoints();
@@ -713,10 +737,28 @@ class BozoController extends ChangeNotifier {
     _maybeStartBotTurn();
   }
 
+  void _concludeMatchByThreeGenerals(PlayerState winner) {
+    _stopVoiceListening();
+    _phase = TurnPhase.gameOver;
+    _winner = winner;
+    _wonByGeneralDeBoca = false;
+    _wonByThreeGenerals = true;
+    _isTie = false;
+    _statusMessage =
+        '🏆 3 GENERAIS! Vitória de ${winner.winnerDisplayName}!';
+    if (winner.isBot) {
+      _sound.playDefeat();
+    } else {
+      _sound.playVictory();
+    }
+    notifyListeners();
+  }
+
   void _concludeMatchByPoints() {
     _stopVoiceListening();
     _phase = TurnPhase.gameOver;
     _wonByGeneralDeBoca = false;
+    _wonByThreeGenerals = false;
 
     final sorted = List<PlayerState>.from(_players)
       ..sort((a, b) => b.totalScore.compareTo(a.totalScore));
@@ -730,7 +772,7 @@ class BozoController extends ChangeNotifier {
       _isTie = false;
       _winner = sorted.first;
       _statusMessage =
-          '🏆 ${_winner!.name} venceu com ${_winner!.totalScore} pontos!';
+          '🏆 Vitória de ${_winner!.winnerDisplayName} com ${_winner!.totalScore} pontos!';
       if (_winner!.isBot) {
         _sound.playDefeat();
       } else {
@@ -760,6 +802,7 @@ class BozoController extends ChangeNotifier {
     _currentRollWasAllFiveFromCup = false;
     _winner = null;
     _wonByGeneralDeBoca = false;
+    _wonByThreeGenerals = false;
     _isTie = false;
     _resetDiceForNewTurn();
     notifyListeners();
@@ -873,6 +916,7 @@ class BozoController extends ChangeNotifier {
           opponents: opponents,
           strictQuadradaExactlyFour: _settings.strictQuadradaExactlyFour,
           deBocaOnAnyFullCupRoll: _settings.deBocaOnAnyFullCupRoll,
+          winByThreeGenerals: _settings.winByThreeGenerals,
           isCurrentRollDeBoca: isCurrentRollDeBocaEligible,
         );
 

@@ -113,7 +113,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('SetupScreen shows Doubles mode (human-only) and optional house rules',
+  testWidgets('SetupScreen shows Doubles mode (human-only), optional house rules, and defaults unnamed teams to A/B',
       (WidgetTester tester) async {
     await tester.pumpWidget(const BozoCuiabaApp());
     await tester.pumpAndSettle();
@@ -121,6 +121,7 @@ void main() {
     expect(find.text('Duplas (2 duplas • só humanos)'), findsOneWidget);
     expect(find.text('Quadrada só com 4 faces iguais'), findsOneWidget);
     expect(find.text('"De boca" em qualquer jogada'), findsOneWidget);
+    expect(find.text('Vitória automática com 3 Generais'), findsOneWidget);
 
     await tester.tap(find.text('Duplas (2 duplas • só humanos)'));
     await tester.pumpAndSettle();
@@ -128,6 +129,23 @@ void main() {
     expect(find.text('Duplas na tabela'), findsOneWidget);
     expect(find.text('Nome da Dupla 1 (opcional)'), findsOneWidget);
     expect(find.text('Nome da Dupla 2 (opcional)'), findsOneWidget);
+
+    // Leave team names blank and fill partner names -> game UI should show M/A and J/P!
+    final fields = find.byType(TextField);
+    // indices: 0 = team1 name, 1 = p1, 2 = p2, 3 = team2 name, 4 = p3, 5 = p4
+    await tester.enterText(fields.at(1), 'Marcelo');
+    await tester.enterText(fields.at(2), 'André');
+    await tester.enterText(fields.at(4), 'João');
+    await tester.enterText(fields.at(5), 'Pedro');
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('Começar Partida'));
+    await tester.tap(find.text('Começar Partida'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('M/A'), findsOneWidget);
+    expect(find.text('J/P'), findsOneWidget);
+    expect(find.text('Vez de Marcelo'), findsOneWidget);
   });
 
   testWidgets('GameScreen Doubles mode displays partner turns and orange provisional banner',
@@ -138,14 +156,14 @@ void main() {
           players: [
             PlayerState(
               id: 'team_1',
-              name: 'Dupla 1',
-              initial: 'D1',
+              name: 'M/A',
+              initial: 'M',
               memberNames: const ['Marcelo', 'André'],
             ),
             PlayerState(
               id: 'team_2',
-              name: 'Dupla 2',
-              initial: 'D2',
+              name: 'J/P',
+              initial: 'J',
               memberNames: const ['João', 'Pedro'],
             ),
           ],
@@ -159,8 +177,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Dupla 1'), findsOneWidget);
-    expect(find.text('Dupla 2'), findsOneWidget);
+    expect(find.text('M/A'), findsOneWidget);
+    expect(find.text('J/P'), findsOneWidget);
     expect(find.text('Vez de Marcelo'), findsOneWidget);
 
     // Partner 1 rolls and lifts cup
