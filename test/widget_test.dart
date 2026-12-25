@@ -112,4 +112,75 @@ void main() {
     await tester.tap(find.byType(GestureDetector).at(4));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('SetupScreen shows Doubles mode (human-only) and optional house rules',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const BozoCuiabaApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Duplas (2 duplas • só humanos)'), findsOneWidget);
+    expect(find.text('Quadrada só com 4 faces iguais'), findsOneWidget);
+    expect(find.text('"De boca" em qualquer jogada'), findsOneWidget);
+
+    await tester.tap(find.text('Duplas (2 duplas • só humanos)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Duplas na tabela'), findsOneWidget);
+    expect(find.text('Nome da Dupla 1 (opcional)'), findsOneWidget);
+    expect(find.text('Nome da Dupla 2 (opcional)'), findsOneWidget);
+  });
+
+  testWidgets('GameScreen Doubles mode displays partner turns and orange provisional banner',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GameScreen(
+          players: [
+            PlayerState(
+              id: 'team_1',
+              name: 'Dupla 1',
+              initial: 'D1',
+              memberNames: const ['Marcelo', 'André'],
+            ),
+            PlayerState(
+              id: 'team_2',
+              name: 'Dupla 2',
+              initial: 'D2',
+              memberNames: const ['João', 'Pedro'],
+            ),
+          ],
+          mode: GameMode.doubles,
+          initialSettings: const BozoSettings(autoSlamCup: false),
+          soundBackend: SilentSoundBackend(),
+          voiceBackend: NoopVoiceEmbaixoBackend(),
+          enableShakeSensor: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dupla 1'), findsOneWidget);
+    expect(find.text('Dupla 2'), findsOneWidget);
+    expect(find.text('Vez de Marcelo'), findsOneWidget);
+
+    // Partner 1 rolls and lifts cup
+    await tester.tap(find.text('Sacudir Copo'));
+    await tester.pump();
+    await tester.tap(find.text('Virar Copo'));
+    await tester.pump();
+    await tester.tap(find.text('Levantar Copo'));
+    await tester.pumpAndSettle();
+
+    // Partner 1 taps a cell (e.g. Fu/As hint '1') -> confirms if 0 -> passes to André with provisional banner
+    await tester.tap(find.text('1').first);
+    await tester.pumpAndSettle();
+    if (find.text('Mandar X provisório').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Mandar X provisório'));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Vez de André'), findsOneWidget);
+    expect(find.textContaining('Provisório (Marcelo):'), findsOneWidget);
+    expect(find.text('Manter'), findsOneWidget);
+  });
 }

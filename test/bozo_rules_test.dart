@@ -733,4 +733,492 @@ void main() {
       expect(decision.categoryToScore, BozoCategory.quadrada);
     });
   });
+
+  group('Doubles mode (2 human teams, provisional scoring)', () {
+    List<PlayerState> twoTeams() => [
+          PlayerState(
+            id: 'team_1',
+            name: 'Dupla 1',
+            initial: 'D1',
+            memberNames: const ['Marcelo', 'André'],
+          ),
+          PlayerState(
+            id: 'team_2',
+            name: 'Dupla 2',
+            initial: 'D2',
+            memberNames: const ['João', 'Pedro'],
+          ),
+        ];
+
+    void rollAndLift(BozoController ctrl) {
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+    }
+
+    test('Rejects bot participation in doubles mode', () {
+      expect(
+        () => BozoController(
+          players: [
+            PlayerState(
+              id: 't1',
+              name: 'Dupla 1',
+              initial: 'D1',
+              memberNames: const ['A', 'B'],
+            ),
+            PlayerState(
+              id: 't2',
+              name: 'Xômano',
+              initial: 'X',
+              isBot: true,
+              memberNames: const ['Xômano', 'Bot'],
+            ),
+          ],
+          mode: GameMode.doubles,
+          sound: SilentSoundBackend(),
+          voice: NoopVoiceEmbaixoBackend(),
+        ),
+        throwsAssertionError,
+      );
+    });
+
+    test('2nd partner choosing a DIFFERENT cell commits 2nd score and discards provisional', () {
+      // Roll 1 (P1 Marcelo): [6, 6, 6, 1, 2] -> 18 in Sena (provisional)
+      // Roll 1 (P2 André):   [1, 2, 3, 4, 5] -> 25 in Seguida de boca
+      final ctrl = BozoController(
+        players: twoTeams(),
+        mode: GameMode.doubles,
+        settings: const BozoSettings(autoSlamCup: false),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([5, 5, 5, 0, 1, 0, 1, 2, 3, 4]),
+      );
+      addTearDown(ctrl.dispose);
+
+      expect(ctrl.activeRollerName, 'Marcelo');
+      expect(ctrl.currentTeamMemberIndex, 0);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.sena); // Provisional 18 in Sena
+
+      // Still Dupla 1, now André (member 1), Sena NOT permanently filled yet!
+      expect(ctrl.currentPlayerIndex, 0);
+      expect(ctrl.currentTeamMemberIndex, 1);
+      expect(ctrl.activeRollerName, 'André');
+      expect(ctrl.currentPlayer.isFilled(BozoCategory.sena), isFalse);
+      expect(ctrl.provisionalScore?.category, BozoCategory.sena);
+      expect(ctrl.provisionalScore?.entry.points, 18);
+
+      // André rolls Seguida de boca (25) and selects Seguida -> discards provisional Sena!
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.seguida);
+
+      expect(ctrl.players[0].isFilled(BozoCategory.sena), isFalse);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.points, 25);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.deBoca, isTrue);
+      expect(ctrl.provisionalScore, isNull);
+      expect(ctrl.currentPlayerIndex, 1); // Now Dupla 2!
+      expect(ctrl.currentTeamMemberIndex, 0);
+      expect(ctrl.activeRollerName, 'João');
+    });
+
+    test('2nd partner selecting the SAME cell keeps higher score (provisional wins when higher)', () {
+      // P1 Marcelo: [6, 6, 6, 6, 1] -> 24 in Sena (provisional)
+      // P2 André:   [6, 1, 2, 3, 4] -> 6 in Sena
+      final ctrl = BozoController(
+        players: twoTeams(),
+        mode: GameMode.doubles,
+        settings: const BozoSettings(autoSlamCup: false),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([5, 5, 5, 5, 0, 5, 0, 1, 2, 3]),
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.sena); // Provisional 24
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.sena); // Selects same cell -> 24 > 6!
+
+      expect(ctrl.players[0].scores[BozoCategory.sena]?.points, 24);
+      expect(ctrl.provisionalScore, isNull);
+      expect(ctrl.currentPlayerIndex, 1);
+    });
+
+    test('2nd partner selecting the SAME cell keeps higher score (2nd player beats provisional)', () {
+      // P1 Marcelo: [1, 2, 3, 4, 6] -> provisional scratch (0) in Seguida
+      // P2 André:   [2, 3, 4, 5, 6] -> 25 de boca in Seguida
+      final ctrl = BozoController(
+        players: twoTeams(),
+        mode: GameMode.doubles,
+        settings: const BozoSettings(autoSlamCup: false),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 1, 2, 3, 5, 1, 2, 3, 4, 5]),
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.seguida); // Provisional scratch (X)
+      expect(ctrl.provisionalScore?.entry.scratched, isTrue);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.seguida); // Beats scratch with 25 de boca!
+
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.points, 25);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.scratched, isFalse);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.deBoca, isTrue);
+      expect(ctrl.currentPlayerIndex, 1);
+    });
+
+    test('acceptProvisionalScore allows 2nd partner to confirm provisional before rolling', () {
+      // P1 Marcelo: [4, 4, 4, 4, 2] -> 35 Quadrada de boca
+      final ctrl = BozoController(
+        players: twoTeams(),
+        mode: GameMode.doubles,
+        settings: const BozoSettings(autoSlamCup: false),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([3, 3, 3, 3, 1]),
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      ctrl.scoreCategory(BozoCategory.quadrada); // Provisional 35
+
+      expect(ctrl.phase, TurnPhase.readyToShake);
+      ctrl.acceptProvisionalScore();
+
+      expect(ctrl.players[0].scores[BozoCategory.quadrada]?.points, 35);
+      expect(ctrl.provisionalScore, isNull);
+      expect(ctrl.currentPlayerIndex, 1);
+    });
+  });
+
+  group('Optional house rules: strict 4-face Quadrada & full-cup de boca', () {
+    void rollAndLift(BozoController ctrl) {
+      ctrl.startShaking();
+      ctrl.stopShakingAndSlam(allowQuickTapExtension: false);
+      ctrl.liftCup();
+    }
+
+    test('strictQuadradaExactlyFour rejects 5-of-a-kind as Quadrada and allows re-rolling 1 die', () {
+      expect(
+        BozoRules.isQuadrada([6, 6, 6, 6, 6], strictExactlyFour: false),
+        isTrue,
+      );
+      expect(
+        BozoRules.isQuadrada([6, 6, 6, 6, 6], strictExactlyFour: true),
+        isFalse,
+      );
+      expect(
+        BozoRules.isQuadrada([6, 6, 6, 6, 5], strictExactlyFour: true),
+        isTrue,
+      );
+
+      // General already scratched; Roll 1 gives five 6s, player keeps 4 and re-rolls 1 -> gets 2 -> 30 pts!
+      final p1 = PlayerState(id: 'p1', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] =
+            const ScoreEntry(points: 0, scratched: true);
+      final p2 = PlayerState(id: 'p2', name: 'André', initial: 'A');
+
+      final ctrl = BozoController(
+        players: [p1, p2],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          strictQuadradaExactlyFour: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([5, 5, 5, 5, 5, 1]), // R1: five 6s; R2 (1 die): face 2
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      // General is already scratched -> NO General de boca auto-win!
+      expect(ctrl.isCurrentRollGeneralDeBoca, isFalse);
+      // 5 identical faces do NOT qualify for Quadrada under strict rule
+      expect(ctrl.currentScorePreviews[BozoCategory.quadrada], 0);
+
+      // Keep 4 dice (ids 0..3), leave die 4 in cup, roll again
+      for (var id = 0; id < 4; id++) {
+        ctrl.toggleKeepDie(id);
+      }
+      rollAndLift(ctrl);
+      expect(ctrl.activeFaces, [6, 6, 6, 6, 2]);
+      expect(ctrl.currentScorePreviews[BozoCategory.quadrada], 30);
+    });
+
+    test('deBocaOnAnyFullCupRoll grants de boca on Roll 2/3 when all 5 dice are in cup, not when keeping dice', () {
+      // Roll 1: [1, 1, 2, 4, 6] (miss)
+      // Roll 2 (all 5 in cup): [1, 2, 3, 4, 5] -> 25 Seguida de boca!
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Marcelo', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          deBocaOnAnyFullCupRoll: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 0, 1, 3, 5, 0, 1, 2, 3, 4]),
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      expect(ctrl.rollNumber, 1);
+      expect(ctrl.isCurrentRollDeBocaEligible, isTrue);
+
+      // Keep 0 dice -> shake all 5 dice on Roll 2!
+      rollAndLift(ctrl);
+      expect(ctrl.rollNumber, 2);
+      expect(ctrl.isCurrentRollDeBocaEligible, isTrue);
+      expect(ctrl.currentScorePreviews[BozoCategory.seguida], 25);
+
+      ctrl.scoreCategory(BozoCategory.seguida);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.points, 25);
+      expect(ctrl.players[0].scores[BozoCategory.seguida]?.deBoca, isTrue);
+    });
+
+    test('deBocaOnAnyFullCupRoll does NOT grant de boca on Roll 2 if any die was kept', () {
+      // Roll 1: [1, 2, 3, 4, 6]; keep 1..4; Roll 2 (1 die): 5 -> Seguida = 20 (NOT 25!)
+      final ctrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Marcelo', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          deBocaOnAnyFullCupRoll: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([0, 1, 2, 3, 5, 4]),
+      );
+      addTearDown(ctrl.dispose);
+
+      rollAndLift(ctrl);
+      for (var id = 0; id < 4; id++) {
+        ctrl.toggleKeepDie(id);
+      }
+      rollAndLift(ctrl);
+      expect(ctrl.rollNumber, 2);
+      expect(ctrl.isCurrentRollDeBocaEligible, isFalse);
+      expect(ctrl.currentScorePreviews[BozoCategory.seguida], 20);
+    });
+
+    test('General de boca on Roll 3 (full cup) wins ONLY if General is open; ignored if General closed/scratched', () {
+      // Case A: General OPEN -> Roll 3 with all 5 in cup lands five 3s -> instant win!
+      final openCtrl = BozoController(
+        players: [
+          PlayerState(id: 'p1', name: 'Marcelo', initial: 'M'),
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          deBocaOnAnyFullCupRoll: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([
+          0, 1, 2, 4, 5, // R1
+          0, 1, 2, 4, 5, // R2 (all 5 in cup)
+          2, 2, 2, 2, 2, // R3 (all 5 in cup -> General de boca!)
+        ]),
+      );
+      addTearDown(openCtrl.dispose);
+
+      rollAndLift(openCtrl);
+      rollAndLift(openCtrl);
+      rollAndLift(openCtrl);
+      expect(openCtrl.rollNumber, 3);
+      expect(openCtrl.isCurrentRollGeneralDeBoca, isTrue);
+
+      // Case B: General already SCORED (40) -> five 3s on Roll 1 is NOT instant win!
+      final scoredGenP1 = PlayerState(id: 'p1', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40);
+      final closedCtrl = BozoController(
+        players: [
+          scoredGenP1,
+          PlayerState(id: 'p2', name: 'André', initial: 'A'),
+        ],
+        mode: GameMode.playerVsPlayer,
+        settings: const BozoSettings(
+          autoSlamCup: false,
+          deBocaOnAnyFullCupRoll: true,
+        ),
+        sound: SilentSoundBackend(),
+        voice: NoopVoiceEmbaixoBackend(),
+        random: _FixedRandom([2, 2, 2, 2, 2]),
+      );
+      addTearDown(closedCtrl.dispose);
+
+      rollAndLift(closedCtrl);
+      expect(closedCtrl.isCurrentRollGeneralDeBoca, isFalse);
+    });
+
+    test('Bot with strictQuadradaExactlyFour returns 1 die from five-of-a-kind to make Quadrada', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true)
+        ..scores[BozoCategory.general] =
+            const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 4);
+      final dice = const [
+        DieState(id: 0, topFace: 2),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 2),
+        DieState(id: 3, topFace: 2),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        dice: dice,
+        rollNumber: 1,
+        strictQuadradaExactlyFour: true,
+      );
+      expect(decision.shouldStopAndScore, isFalse);
+      expect(decision.dieIdsToKeep.length, 4);
+    });
+
+    test('Bot NEVER uses full-cup de boca chase during first 7 rounds (turnsPlayed < 7)', () {
+      final botAi = BozoBot(random: Random(7));
+      // Round 7 (turnsPlayed = 6): General, Seguida, Quadrada, Sena still open; trailing badly
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true)
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.quadra] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.quina] = const ScoreEntry(points: 0, scratched: true)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 0, scratched: true);
+      final opp = PlayerState(id: 'h', name: 'Marcelo', initial: 'M')
+        ..scores[BozoCategory.as_] = const ScoreEntry(points: 4)
+        ..scores[BozoCategory.duque] = const ScoreEntry(points: 8)
+        ..scores[BozoCategory.terno] = const ScoreEntry(points: 12)
+        ..scores[BozoCategory.quadra] = const ScoreEntry(points: 16)
+        ..scores[BozoCategory.quina] = const ScoreEntry(points: 20)
+        ..scores[BozoCategory.sena] = const ScoreEntry(points: 24)
+        ..scores[BozoCategory.fu] = const ScoreEntry(points: 15, deBoca: true)
+        ..scores[BozoCategory.seguida] = const ScoreEntry(points: 25, deBoca: true)
+        ..scores[BozoCategory.quadrada] = const ScoreEntry(points: 35, deBoca: true)
+        ..scores[BozoCategory.general] = const ScoreEntry(points: 40);
+
+      final dice = const [
+        DieState(id: 0, topFace: 1),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 3),
+        DieState(id: 3, topFace: 4),
+        DieState(id: 4, topFace: 6),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        dice: dice,
+        rollNumber: 1,
+        opponents: [opp],
+        deBocaOnAnyFullCupRoll: true,
+      );
+      expect(decision.shouldStopAndScore, isFalse);
+      // Must keep at least 1 die (NEVER empty keep / 5-in-cup de boca chase in rounds 1..7)
+      expect(decision.dieIdsToKeep, isNotEmpty);
+    });
+
+    test('Bot uses full-cup de boca comeback on Round 10 ONLY when normal score loses and de boca wins', () {
+      final botAi = BozoBot(random: Random(7));
+
+      // Helper to build a 9-turn scorecard with only Seguida open
+      PlayerState makeBotWithOnlySeguida(int currentTotal) {
+        final p = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
+        // Distribute currentTotal into filled categories (leaving Seguida open)
+        p.scores[BozoCategory.sena] = ScoreEntry(points: currentTotal);
+        for (final c in BozoCategory.values) {
+          if (c == BozoCategory.seguida || c == BozoCategory.sena) continue;
+          p.scores[c] = const ScoreEntry(points: 0, scratched: true);
+        }
+        return p;
+      }
+
+      PlayerState makeFinishedOpp(int total) {
+        final p = PlayerState(id: 'h', name: 'Marcelo', initial: 'M');
+        p.scores[BozoCategory.sena] = ScoreEntry(points: total);
+        for (final c in BozoCategory.values) {
+          if (c == BozoCategory.sena) continue;
+          p.scores[c] = const ScoreEntry(points: 0, scratched: true);
+        }
+        return p;
+      }
+
+      final dice = const [
+        DieState(id: 0, topFace: 1),
+        DieState(id: 1, topFace: 2),
+        DieState(id: 2, topFace: 3),
+        DieState(id: 3, topFace: 4),
+        DieState(id: 4, topFace: 6),
+      ];
+
+      // Case 1: Bot=88, Opp=110 -> normal Seguida (20 -> 108) LOSES, de boca (25 -> 113) WINS!
+      final desperateDecision = botAi.decide(
+        bot: makeBotWithOnlySeguida(88),
+        dice: dice,
+        rollNumber: 1,
+        opponents: [makeFinishedOpp(110)],
+        deBocaOnAnyFullCupRoll: true,
+      );
+      expect(desperateDecision.shouldStopAndScore, isFalse);
+      expect(desperateDecision.dieIdsToKeep, isEmpty); // Throws all 5 back in cup!
+
+      // Case 2: Bot=92, Opp=110 -> normal Seguida (20 -> 112) ALREADY WINS -> do NOT gamble!
+      final normalWinDecision = botAi.decide(
+        bot: makeBotWithOnlySeguida(92),
+        dice: dice,
+        rollNumber: 1,
+        opponents: [makeFinishedOpp(110)],
+        deBocaOnAnyFullCupRoll: true,
+      );
+      expect(normalWinDecision.shouldStopAndScore, isFalse);
+      expect(normalWinDecision.dieIdsToKeep, {0, 1, 2, 3}); // Keeps 1-2-3-4!
+    });
+
+    test('Bot chases General de boca on Round 10 when General is open and only instant win saves match', () {
+      final botAi = BozoBot(random: Random(7));
+      final bot = PlayerState(id: 'b', name: 'Xômano', initial: 'X', isBot: true);
+      bot.scores[BozoCategory.sena] = const ScoreEntry(points: 60);
+      for (final c in BozoCategory.values) {
+        if (c == BozoCategory.general || c == BozoCategory.sena) continue;
+        bot.scores[c] = const ScoreEntry(points: 0, scratched: true);
+      }
+      final opp = PlayerState(id: 'h', name: 'Marcelo', initial: 'M');
+      opp.scores[BozoCategory.sena] = const ScoreEntry(points: 120);
+      for (final c in BozoCategory.values) {
+        if (c == BozoCategory.sena) continue;
+        opp.scores[c] = const ScoreEntry(points: 0, scratched: true);
+      }
+
+      // Even with four 6s, normal General (60+40=100) still loses to 120 -> must throw all 5 for General de boca!
+      final dice = const [
+        DieState(id: 0, topFace: 6),
+        DieState(id: 1, topFace: 6),
+        DieState(id: 2, topFace: 6),
+        DieState(id: 3, topFace: 6),
+        DieState(id: 4, topFace: 2),
+      ];
+
+      final decision = botAi.decide(
+        bot: bot,
+        dice: dice,
+        rollNumber: 1,
+        opponents: [opp],
+        deBocaOnAnyFullCupRoll: true,
+      );
+      expect(decision.shouldStopAndScore, isFalse);
+      expect(decision.dieIdsToKeep, isEmpty);
+    });
+  });
 }

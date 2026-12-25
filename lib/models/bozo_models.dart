@@ -93,6 +93,7 @@ enum BozoCategory {
 enum GameMode {
   playerVsPlayer,
   playerVsBot,
+  doubles,
 }
 
 /// How the player triggers "Embaixo" while shaking the cup.
@@ -187,31 +188,56 @@ class ScoreEntry {
   /// True when the player crossed out ("torou") the cell with an X.
   final bool scratched;
 
-  /// True when scored "de boca" (on the 1st roll of the turn).
+  /// True when scored "de boca" (all 5 dice thrown from cup).
   final bool deBoca;
 }
 
-/// Represents one player (human or Bot) and their 10-cell scorecard.
+/// Provisional score submitted by the 1st player of a doubles team during a round.
+/// Displayed in a distinct color on the team's scorecard until the 2nd player
+/// either keeps/beats it in the same cell or replaces it by choosing another cell.
+class ProvisionalScore {
+  const ProvisionalScore({
+    required this.category,
+    required this.entry,
+    required this.playerName,
+  });
+
+  final BozoCategory category;
+  final ScoreEntry entry;
+  final String playerName;
+}
+
+/// Represents one scoring competitor (an individual player, Bot, or doubles team)
+/// and their 10-cell scorecard.
 class PlayerState {
   PlayerState({
     required this.id,
     required this.name,
     required this.initial,
     this.isBot = false,
+    List<String> memberNames = const [],
     Map<BozoCategory, ScoreEntry>? scores,
-  }) : scores = scores ?? {};
+  })  : memberNames = List<String>.unmodifiable(memberNames),
+        scores = scores ?? {};
 
   final String id;
   final String name;
   final String initial;
   final bool isBot;
+
+  /// Individual member names when playing in doubles mode (2 members per team).
+  /// Empty for individual / Player vs Bot matches.
+  final List<String> memberNames;
+
   final Map<BozoCategory, ScoreEntry> scores;
+
+  bool get isTeam => memberNames.length >= 2;
 
   static const int maxShortDisplayNameLength = 7;
 
-  /// Compact player name for match UI labels (scorecard headers and end-of-match
-  /// summary): shows up to 7 characters as-is, or 7 characters followed by `…`
-  /// when longer than 7 characters.
+  /// Compact player/team name for match UI labels (scorecard headers and
+  /// end-of-match summary): shows up to 7 characters as-is, or 7 characters
+  /// followed by `…` when longer than 7 characters.
   String get shortDisplayName {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return initial.toUpperCase();
@@ -237,6 +263,7 @@ class PlayerState {
     String? name,
     String? initial,
     bool? isBot,
+    List<String>? memberNames,
     Map<BozoCategory, ScoreEntry>? scores,
   }) {
     return PlayerState(
@@ -244,12 +271,14 @@ class PlayerState {
       name: name ?? this.name,
       initial: initial ?? this.initial,
       isBot: isBot ?? this.isBot,
+      memberNames: memberNames ?? this.memberNames,
       scores: scores ?? Map<BozoCategory, ScoreEntry>.from(this.scores),
     );
   }
 }
 
-/// User-configurable settings for sound, shake, hints, auto-slam, and voice Embaixo handling.
+/// User-configurable settings for sound, shake, hints, auto-slam, voice Embaixo,
+/// and optional Cuiabá house rules.
 class BozoSettings {
   const BozoSettings({
     this.soundEnabled = true,
@@ -258,6 +287,8 @@ class BozoSettings {
     this.autoSlamCup = true,
     this.embaixoInputMode = EmbaixoInputMode.voiceAndButton,
     this.strictVoiceMatch = false,
+    this.strictQuadradaExactlyFour = false,
+    this.deBocaOnAnyFullCupRoll = false,
   });
 
   final bool soundEnabled;
@@ -274,6 +305,15 @@ class BozoSettings {
   /// to reduce false positives in noisy places.
   final bool strictVoiceMatch;
 
+  /// Optional rule: accept Quadrada ONLY with exactly 4 identical faces (not 5).
+  /// With 5 identical faces, the player did not make Quadrada and may return 1 die
+  /// to the cup if rolls remain.
+  final bool strictQuadradaExactlyFour;
+
+  /// Optional rule: accept "de boca" scoring on ANY roll (1st, 2nd, or 3rd) for
+  /// last-column categories whenever all 5 dice were shaken inside the cup.
+  final bool deBocaOnAnyFullCupRoll;
+
   BozoSettings copyWith({
     bool? soundEnabled,
     bool? shakeSensorEnabled,
@@ -281,6 +321,8 @@ class BozoSettings {
     bool? autoSlamCup,
     EmbaixoInputMode? embaixoInputMode,
     bool? strictVoiceMatch,
+    bool? strictQuadradaExactlyFour,
+    bool? deBocaOnAnyFullCupRoll,
   }) {
     return BozoSettings(
       soundEnabled: soundEnabled ?? this.soundEnabled,
@@ -289,6 +331,10 @@ class BozoSettings {
       autoSlamCup: autoSlamCup ?? this.autoSlamCup,
       embaixoInputMode: embaixoInputMode ?? this.embaixoInputMode,
       strictVoiceMatch: strictVoiceMatch ?? this.strictVoiceMatch,
+      strictQuadradaExactlyFour:
+          strictQuadradaExactlyFour ?? this.strictQuadradaExactlyFour,
+      deBocaOnAnyFullCupRoll:
+          deBocaOnAnyFullCupRoll ?? this.deBocaOnAnyFullCupRoll,
     );
   }
 }

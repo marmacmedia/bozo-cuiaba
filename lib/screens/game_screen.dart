@@ -103,8 +103,44 @@ class _GameScreenState extends State<GameScreen> {
     if (_ctrl.currentPlayer.isFilled(category)) return;
 
     final preview = _ctrl.currentScorePreviews[category] ?? 0;
+    final prov = _ctrl.provisionalScore;
+    final bool isFirstDoubles =
+        _ctrl.isDoubles && _ctrl.currentTeamMemberIndex == 0;
+    final bool isProvisionalCell = prov != null && prov.category == category;
+    final int effectivePoints = isProvisionalCell && prov.entry.points > preview
+        ? prov.entry.points
+        : preview;
 
-    if (preview == 0) {
+    if (effectivePoints == 0) {
+      final String title;
+      final String message;
+      final String confirmLabel;
+
+      if (isFirstDoubles) {
+        title = 'Risco provisório em ${category.label}?';
+        message =
+            'Os dados valem 0 nesta casa. Deseja mandar um risco (X) provisório? O 2º jogador da dupla ainda poderá trocar.';
+        confirmLabel = 'Mandar X provisório';
+      } else if (prov != null && !isProvisionalCell) {
+        final provLabel = prov.entry.scratched
+            ? 'risco (X)'
+            : '${prov.entry.points} pts';
+        title = 'Riscar ${category.label}?';
+        message =
+            'Os dados atuais valem 0 nesta casa. Riscar aqui descartará o provisório de ${prov.playerName} ($provLabel em ${prov.category.label}).';
+        confirmLabel = 'Riscar (X)';
+      } else if (isProvisionalCell) {
+        title = 'Confirmar risco em ${category.label}?';
+        message =
+            'Confirmar o risco (X) provisório em ${category.label} como marcação definitiva da dupla nesta rodada?';
+        confirmLabel = 'Confirmar (X)';
+      } else {
+        title = 'Riscar ${category.label}?';
+        message =
+            'Os dados atuais valem 0 nesta casa. Deseja marcar um "X" (torar ${category.label})?';
+        confirmLabel = 'Riscar (X)';
+      }
+
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -114,11 +150,11 @@ class _GameScreenState extends State<GameScreen> {
             side: const BorderSide(color: PenTheme.inkBlue, width: 1.8),
           ),
           title: Text(
-            'Riscar ${category.label}?',
+            title,
             style: PenTheme.handwriting(size: 24, weight: FontWeight.w700),
           ),
           content: Text(
-            'Os dados atuais valem 0 nesta casa. Deseja marcar um "X" (torar ${category.label})?',
+            message,
             style: PenTheme.handwriting(
               size: 18,
               color: PenTheme.inkBlueDark,
@@ -138,7 +174,7 @@ class _GameScreenState extends State<GameScreen> {
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
               child: Text(
-                'Riscar (X)',
+                confirmLabel,
                 style: PenTheme.handwriting(
                   size: 18,
                   weight: FontWeight.w700,
@@ -156,9 +192,71 @@ class _GameScreenState extends State<GameScreen> {
     _ctrl.scoreCategory(category);
   }
 
+  Future<void> _handleAcceptProvisional() async {
+    final prov = _ctrl.provisionalScore;
+    if (!_ctrl.isSecondDoublesPlayer || prov == null) return;
+    if (_ctrl.phase == TurnPhase.revealed) {
+      await _handleCategoryTap(prov.category);
+      return;
+    }
+    if (_ctrl.phase != TurnPhase.readyToShake) return;
+
+    if (prov.entry.scratched) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: PenTheme.paperWhite,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: PenTheme.inkBlue, width: 1.8),
+          ),
+          title: Text(
+            'Confirmar risco em ${prov.category.label}?',
+            style: PenTheme.handwriting(size: 24, weight: FontWeight.w700),
+          ),
+          content: Text(
+            'Você ainda não jogou os dados. Deseja confirmar o risco (X) provisório sem tentar outra jogada?',
+            style: PenTheme.handwriting(
+              size: 18,
+              color: PenTheme.inkBlueDark,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(
+                'Cancelar',
+                style: PenTheme.handwriting(
+                  size: 18,
+                  color: PenTheme.inkBlueSoft,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(
+                'Confirmar (X)',
+                style: PenTheme.handwriting(
+                  size: 18,
+                  weight: FontWeight.w700,
+                  color: PenTheme.inkAlert,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+
+    HapticFeedback.selectionClick();
+    _ctrl.acceptProvisionalScore();
+  }
+
   void _openSettingsSheet() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: PenTheme.paperWhite,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -170,7 +268,7 @@ class _GameScreenState extends State<GameScreen> {
           builder: (context, _) {
             final s = _ctrl.settings;
             return SafeArea(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 child: Column(
@@ -288,6 +386,48 @@ class _GameScreenState extends State<GameScreen> {
                       onChanged: (v) =>
                           _ctrl.updateSettings(s.copyWith(showCellHints: v)),
                     ),
+                    Divider(
+                      height: 16,
+                      color: PenTheme.inkBlue.withValues(alpha: 0.2),
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      activeThumbColor: PenTheme.inkBlue,
+                      title: Text(
+                        'Quadrada só com 4 faces iguais',
+                        style: PenTheme.handwriting(size: 18),
+                      ),
+                      subtitle: Text(
+                        '5 iguais não valem Quadrada (pode devolver 1 dado ao copo)',
+                        style: PenTheme.handwriting(
+                          size: 14,
+                          color: PenTheme.inkBlueSoft,
+                        ),
+                      ),
+                      value: s.strictQuadradaExactlyFour,
+                      onChanged: (v) => _ctrl.updateSettings(
+                        s.copyWith(strictQuadradaExactlyFour: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      activeThumbColor: PenTheme.inkBlue,
+                      title: Text(
+                        '"De boca" em qualquer jogada',
+                        style: PenTheme.handwriting(size: 18),
+                      ),
+                      subtitle: Text(
+                        'Vale de boca (1ª, 2ª ou 3ª) com os 5 dados no copo',
+                        style: PenTheme.handwriting(
+                          size: 14,
+                          color: PenTheme.inkBlueSoft,
+                        ),
+                      ),
+                      value: s.deBocaOnAnyFullCupRoll,
+                      onChanged: (v) => _ctrl.updateSettings(
+                        s.copyWith(deBocaOnAnyFullCupRoll: v),
+                      ),
+                    ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -323,6 +463,28 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  String _buildTurnSubtitle() {
+    final String rollPart;
+    if (_ctrl.rollNumber == 0) {
+      rollPart = '1ª jogada (vale de boca!)';
+    } else if (_ctrl.settings.deBocaOnAnyFullCupRoll &&
+        _ctrl.phase == TurnPhase.revealed &&
+        _ctrl.isCurrentRollDeBocaEligible) {
+      rollPart = 'Jogada ${_ctrl.rollNumber}/3 • vale de boca!';
+    } else if (_ctrl.settings.deBocaOnAnyFullCupRoll &&
+        _ctrl.canShakeMore &&
+        _ctrl.unkeptDiceCount == 5) {
+      rollPart = 'Jogada ${_ctrl.rollNumber}/3 • 5 no copo = de boca!';
+    } else {
+      rollPart = 'Jogada ${_ctrl.rollNumber} de 3';
+    }
+
+    if (_ctrl.isDoubles) {
+      return '${_ctrl.currentPlayer.name} (${_ctrl.currentTeamMemberIndex + 1}º/2) • $rollPart';
+    }
+    return rollPart;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -334,6 +496,7 @@ class _GameScreenState extends State<GameScreen> {
               final s = _ctrl.settings;
               final voiceEnabled =
                   s.embaixoInputMode == EmbaixoInputMode.voiceAndButton;
+              final prov = _ctrl.provisionalScore;
 
               return Column(
                 children: [
@@ -358,7 +521,7 @@ class _GameScreenState extends State<GameScreen> {
                               Text(
                                 _ctrl.phase == TurnPhase.gameOver
                                     ? 'Fim de Partida'
-                                    : 'Vez de ${_ctrl.currentPlayer.name}',
+                                    : 'Vez de ${_ctrl.activeRollerName}',
                                 style: PenTheme.handwriting(
                                   size: 20,
                                   weight: FontWeight.w700,
@@ -367,14 +530,13 @@ class _GameScreenState extends State<GameScreen> {
                               ),
                               if (_ctrl.phase != TurnPhase.gameOver)
                                 Text(
-                                  _ctrl.rollNumber == 0
-                                      ? '1ª jogada (vale de boca!)'
-                                      : 'Jogada ${_ctrl.rollNumber} de 3',
+                                  _buildTurnSubtitle(),
                                   style: PenTheme.handwriting(
                                     size: 13,
                                     color: PenTheme.inkBlueSoft,
                                     height: 1.0,
                                   ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                             ],
                           ),
@@ -427,7 +589,7 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                   ),
 
-                  // 1. Hand-drawn blue-pen `#` Scorecards (side by side like M and A!)
+                  // 1. Hand-drawn blue-pen `#` Scorecards (side by side!)
                   Expanded(
                     flex: 5,
                     child: Padding(
@@ -438,6 +600,72 @@ class _GameScreenState extends State<GameScreen> {
                       ),
                     ),
                   ),
+
+                  // 1b. Doubles provisional-score indicator banner (2nd partner's turn)
+                  if (prov != null && _ctrl.phase != TurnPhase.gameOver)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: PenTheme.inkProvisional.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: PenTheme.inkProvisional.withValues(alpha: 0.65),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Provisório (${prov.playerName}): '
+                                '${prov.entry.scratched ? 'Risco (X)' : '${prov.entry.points} pts${prov.entry.deBoca ? ' ★' : ''}'}'
+                                ' em ${prov.category.label}',
+                                style: PenTheme.handwriting(
+                                  size: 14,
+                                  weight: FontWeight.w700,
+                                  color: PenTheme.inkProvisional,
+                                  height: 1.1,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (_ctrl.phase == TurnPhase.readyToShake ||
+                                (_ctrl.phase == TurnPhase.revealed &&
+                                    !_ctrl.showingPreFlipEmbaixo)) ...[
+                              const SizedBox(width: 8),
+                              InkWell(
+                                onTap: _handleAcceptProvisional,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: PenTheme.inkProvisional,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'Manter',
+                                    style: PenTheme.handwriting(
+                                      size: 13,
+                                      weight: FontWeight.w700,
+                                      color: Colors.white,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
 
                   // 2. Immediate Embaixo false-positive recovery banner
                   if (_ctrl.embaixoActive)
@@ -536,7 +764,7 @@ class _ScorecardsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final players = controller.players;
 
-    // For 2 players, lay out side by side cleanly just like M and A in the photo!
+    // For 2 players or 2 doubles teams, lay out side by side cleanly!
     if (players.length == 2) {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -557,6 +785,9 @@ class _ScorecardsRow extends StatelessWidget {
                       scorePreviews: controller.currentPlayerIndex == i
                           ? controller.currentScorePreviews
                           : const {},
+                      provisionalScore: controller.currentPlayerIndex == i
+                          ? controller.provisionalScore
+                          : null,
                       onCategoryTap: controller.currentPlayerIndex == i &&
                               controller.phase == TurnPhase.revealed
                           ? onCategoryTap
@@ -593,6 +824,9 @@ class _ScorecardsRow extends StatelessWidget {
                 scorePreviews: controller.currentPlayerIndex == i
                     ? controller.currentScorePreviews
                     : const {},
+                provisionalScore: controller.currentPlayerIndex == i
+                    ? controller.provisionalScore
+                    : null,
                 onCategoryTap: controller.currentPlayerIndex == i &&
                         controller.phase == TurnPhase.revealed
                     ? onCategoryTap
@@ -998,12 +1232,15 @@ class _BottomControls extends StatelessWidget {
     // readyToShake or revealed
     if (controller.canShakeMore) {
       final isFirstRoll = controller.rollNumber == 0;
+      final bool nextRollIsDeBoca = !isFirstRoll &&
+          controller.settings.deBocaOnAnyFullCupRoll &&
+          controller.unkeptDiceCount == 5;
       return SizedBox(
         width: double.infinity,
         child: PenButton(
           label: isFirstRoll
               ? 'Sacudir Copo'
-              : 'Sacudir ${controller.unkeptDiceCount} dado${controller.unkeptDiceCount == 1 ? '' : 's'} (${controller.rollNumber + 1}/3)',
+              : 'Sacudir ${controller.unkeptDiceCount} dado${controller.unkeptDiceCount == 1 ? '' : 's'} (${controller.rollNumber + 1}/3${nextRollIsDeBoca ? ' • de boca!' : ''})',
           subtitle: controller.settings.embaixoInputMode ==
                   EmbaixoInputMode.voiceAndButton
               ? 'Toque aqui, segure o copo ou chacoalhe o celular'
@@ -1025,7 +1262,10 @@ class _BottomControls extends StatelessWidget {
         child: Text(
           controller.unkeptDiceCount == 0 && controller.rollNumber < 3
               ? 'Todos os dados guardados — marque na tabela ou solte algum dado'
-              : 'Toque em uma casa da sua tabela acima para anotar',
+              : (controller.isSecondDoublesPlayer &&
+                      controller.provisionalScore != null
+                  ? 'Toque na casa laranja para manter ou em outra casa para trocar'
+                  : 'Toque em uma casa da sua tabela acima para anotar'),
           textAlign: TextAlign.center,
           style: PenTheme.handwriting(
             size: 16,

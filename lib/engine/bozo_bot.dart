@@ -52,37 +52,49 @@ class BozoBot {
     return _random.nextDouble() < (rollNumber == 1 ? 0.16 : 0.12);
   }
 
-  /// Evaluates current dice, Xômano's open cells, and opponent scorecards to
-  /// choose the mathematically optimal stop-or-keep decision.
+  /// Evaluates current dice, Xômano's open cells, active house rules, and
+  /// opponent scorecards to choose the mathematically optimal stop-or-keep decision.
   BotDecision decide({
     required PlayerState bot,
     required List<DieState> dice,
     required int rollNumber,
     List<PlayerState> opponents = const [],
+    bool strictQuadradaExactlyFour = false,
+    bool deBocaOnAnyFullCupRoll = false,
+    bool? isCurrentRollDeBoca,
   }) {
     final faces = dice.map((d) => d.activeFace).toList();
     final open = bot.openCategories;
     assert(open.isNotEmpty);
+
+    final bool currentIsDeBoca = isCurrentRollDeBoca ?? (rollNumber == 1);
+    final bool generalOpen = open.contains(BozoCategory.general);
 
     final openMask = _openBitmask(open);
     final tableCtx = _TableContext.from(
       bot: bot,
       openMask: openMask,
       opponents: opponents,
+      deBocaOnAnyFullCupRoll: deBocaOnAnyFullCupRoll,
     );
 
-    // 1. General de boca wins the match immediately!
-    if (BozoRules.isGeneralDeBoca(faces, rollNumber: rollNumber)) {
-      return BotDecision(
+    // 1. General de boca wins the match immediately ONLY when General is open!
+    if (generalOpen && currentIsDeBoca && BozoRules.isGeneral(faces)) {
+      return const BotDecision(
         shouldStopAndScore: true,
-        categoryToScore: open.contains(BozoCategory.general)
-            ? BozoCategory.general
-            : open.first,
+        categoryToScore: BozoCategory.general,
       );
     }
 
-    // 2. General made on any roll and General is open -> take 40 pts immediately!
-    if (BozoRules.isGeneral(faces) && open.contains(BozoCategory.general)) {
+    // 2. General made on any roll and General is open -> take 40 pts immediately
+    //    (unless only General de boca instant win could save a lost match, in
+    //     which case Roll 1/2 should throw all 5 back for General de boca!).
+    if (generalOpen &&
+        BozoRules.isGeneral(faces) &&
+        !(tableCtx.onlyDeBocaCanWinNow &&
+            rollNumber < BozoRules.maxRollsPerTurn &&
+            tableCtx.botCurrentScore + BozoRules.generalPoints <=
+                tableCtx.bestOppCurrentScore)) {
       return const BotDecision(
         shouldStopAndScore: true,
         categoryToScore: BozoCategory.general,
@@ -98,29 +110,51 @@ class BozoBot {
           openMask,
           faces,
           rollNumber: rollNumber,
+          isDeBoca: currentIsDeBoca,
+          strictQuadradaExactlyFour: strictQuadradaExactlyFour,
           ctx: tableCtx,
         ).category,
       );
     }
 
-    // 4. Precompute exact terminal value V3[h] for all 252 canonical hands
-    final v3 = Float64List(_table.handCount);
+    // 4. Precompute exact terminal values V3[h] for all 252 canonical hands
+    final v3Normal = Float64List(_table.handCount);
+    final Float64List? v3DeBoca =
+        tableCtx.canChaseDeBoca ? Float64List(_table.handCount) : null;
+
     for (var h = 0; h < _table.handCount; h++) {
-      v3[h] = _bestCategoryAndValue(
+      final hand = _table.hands[h];
+      v3Normal[h] = _bestCategoryAndValue(
         open,
         openMask,
-        _table.hands[h],
+        hand,
         rollNumber: 3,
+        isDeBoca: false,
+        strictQuadradaExactlyFour: strictQuadradaExactlyFour,
         ctx: tableCtx,
       ).value;
+
+      if (v3DeBoca != null) {
+        v3DeBoca[h] = _bestCategoryAndValue(
+          open,
+          openMask,
+          hand,
+          rollNumber: 3,
+          isDeBoca: true,
+          strictQuadradaExactlyFour: strictQuadradaExactlyFour,
+          ctx: tableCtx,
+        ).value;
+      }
     }
 
-    // Immediate stop value (preserving Roll-1 "de boca" bonuses!)
+    // Immediate stop value (preserving "de boca" bonuses on current roll!)
     final stopChoice = _bestCategoryAndValue(
       open,
       openMask,
       faces,
       rollNumber: rollNumber,
+      isDeBoca: currentIsDeBoca,
+      strictQuadradaExactlyFour: strictQuadradaExactlyFour,
       ctx: tableCtx,
     );
 
@@ -128,27 +162,45 @@ class BozoBot {
     final currentHandId = _table.handIndexForSorted(sortedCurrent);
     final candidateKeeps = _table.subKeepsOfHand[currentHandId];
 
+    // Never use the 5-dice full-cup de boca rule during the first 7 rounds!
+    final bool forbidFullCupReThrow =
+        deBocaOnAnyFullCupRoll && tableCtx.turnsPlayed < 7;
+
     // Exact expected value of next roll stage
-    final Float64List nextStateValues;
+    final Float64List nextNormalValues;
+    final Float64List? nextDeBocaValues;
     if (rollNumber == 2) {
-      nextStateValues = v3;
+      nextNormalValues = v3Normal;
+      nextDeBocaValues = v3DeBoca;
     } else {
       // Roll 1 (2 rolls remaining) -> solve exact V2[h] across all 252 hands
       final keepEvRoll2 = Float64List(_table.keepCount);
       for (var k = 0; k < _table.keepCount; k++) {
-        keepEvRoll2[k] = _expectedValue(k, v3);
+        if (k == 0 && forbidFullCupReThrow) {
+          keepEvRoll2[k] = -1e9;
+          continue;
+        }
+        keepEvRoll2[k] = _expectedValueForKeep(k, v3Normal, v3DeBoca);
       }
 
-      final v2 = Float64List(_table.handCount);
+      final v2Normal = Float64List(_table.handCount);
+      final Float64List? v2DeBoca =
+          v3DeBoca != null ? Float64List(_table.handCount) : null;
+
       for (var h = 0; h < _table.handCount; h++) {
-        double best = v3[h];
+        double bestReroll = -1e9;
         for (final k in _table.subKeepsOfHand[h]) {
           final ev = keepEvRoll2[k];
-          if (ev > best) best = ev;
+          if (ev > bestReroll) bestReroll = ev;
         }
-        v2[h] = best;
+        v2Normal[h] = v3Normal[h] > bestReroll ? v3Normal[h] : bestReroll;
+        if (v2DeBoca != null) {
+          final dbStop = v3DeBoca![h];
+          v2DeBoca[h] = dbStop > bestReroll ? dbStop : bestReroll;
+        }
       }
-      nextStateValues = v2;
+      nextNormalValues = v2Normal;
+      nextDeBocaValues = v2DeBoca;
     }
 
     // Choose the keep-subset with highest exact expected final score
@@ -157,8 +209,11 @@ class BozoBot {
     int bestPreservedKeptCount = -1;
 
     for (final k in candidateKeeps) {
-      if (_table.keepMultisets[k].length == 5) continue;
-      final ev = _expectedValue(k, nextStateValues);
+      final keepLen = _table.keepMultisets[k].length;
+      if (keepLen == 5) continue;
+      if (keepLen == 0 && forbidFullCupReThrow) continue;
+
+      final ev = _expectedValueForKeep(k, nextNormalValues, nextDeBocaValues);
       final preservedKept =
           _countPreservedKeptDice(dice, _table.keepMultisets[k]);
 
@@ -198,6 +253,18 @@ class BozoBot {
       mask |= (1 << cat.index);
     }
     return mask;
+  }
+
+  double _expectedValueForKeep(
+    int keepId,
+    Float64List normalValues,
+    Float64List? deBocaValues,
+  ) {
+    // keepId == 0 is the empty multiset [] (all 5 dice returned to cup -> de boca!)
+    if (keepId == 0 && deBocaValues != null) {
+      return _expectedValue(0, deBocaValues);
+    }
+    return _expectedValue(keepId, normalValues);
   }
 
   double _expectedValue(int keepId, Float64List handValues) {
@@ -268,40 +335,75 @@ class BozoBot {
     int openMask,
     List<int> faces, {
     required int rollNumber,
+    required bool isDeBoca,
+    required bool strictQuadradaExactlyFour,
     required _TableContext ctx,
   }) {
     BozoCategory bestCat = open.first;
     double bestVal = -1e9;
 
     for (final cat in open) {
-      final pts = BozoRules.calculateScore(cat, faces, rollNumber: rollNumber);
+      final pts = BozoRules.calculateScore(
+        cat,
+        faces,
+        rollNumber: rollNumber,
+        isDeBoca: isDeBoca,
+        strictQuadradaExactlyFour: strictQuadradaExactlyFour,
+      );
       final remainingMask = openMask ^ (1 << cat.index);
       double val = pts + bozoExactDpTable[remainingMask];
 
-      // --- Authentic Cuiabá head-to-head tactical adjustments ---
-      if (cat.isNumeric && cat.faceValue! >= 4) {
-        final count = pts ~/ cat.faceValue!;
-        if (count >= 4 && ctx.turnsPlayed < 4) {
-          // Rounds 1-4: prioritize locking 4+ dice in 2nd column (16/20/24+)
-          // over burning Quadrada (30), saving Quadrada for lower dice later.
-          val += 2.8;
-        } else if (count <= 2 && ctx.remainingTurns >= 4) {
-          // Early/mid game: avoid burning a 2nd-column cell with only 1-2 dice
-          // when 1st-column escape slots are still open.
-          val -= 0.6;
+      // Desperate late-game comeback mode (rounds 8-10 when de boca is required to win)
+      if (ctx.onlyDeBocaCanWinNow) {
+        if (cat == BozoCategory.general &&
+            isDeBoca &&
+            BozoRules.isGeneral(faces)) {
+          val = 1000.0; // Instant victory via General de boca!
+        } else if (ctx.remainingTurns == 1) {
+          final finalScore = ctx.botCurrentScore + pts;
+          if (finalScore > ctx.bestOppCurrentScore) {
+            val = 1000.0 + pts;
+          } else if (finalScore == ctx.bestOppCurrentScore) {
+            val = 200.0 + pts;
+          } else {
+            val = pts * 0.01;
+          }
+        } else if (isDeBoca && pts > 0 && cat.isSpecial) {
+          val += 25.0;
         }
-      } else if (cat == BozoCategory.general && pts == 0) {
-        // Opponent-aware General cutting ("torar o General"):
-        if (ctx.opponentScoredGeneral || ctx.needsGeneralToCatchUp) {
-          // Opponent has General (40) or Xômano truly needs General to catch up
-          val -= 4.5;
-        } else if (ctx.opponentScratchedGeneral) {
-          // Opponent already cut General -> cutting ours is cheap vs 10 Quina / 12 Sena
-          val += 3.6;
-        } else {
-          // Neither has General -> slight Cuiabá preference to cut General over
-          // burning 10 Quina or 12 Sena once 1st-column escapes are spent
-          val += 2.8;
+      } else {
+        if (ctx.canChaseDeBoca &&
+            cat == BozoCategory.general &&
+            isDeBoca &&
+            BozoRules.isGeneral(faces)) {
+          val += 80.0;
+        }
+
+        // --- Authentic Cuiabá head-to-head tactical adjustments ---
+        if (cat.isNumeric && cat.faceValue! >= 4) {
+          final count = pts ~/ cat.faceValue!;
+          if (count >= 4 && ctx.turnsPlayed < 4) {
+            // Rounds 1-4: prioritize locking 4+ dice in 2nd column (16/20/24+)
+            // over burning Quadrada (30), saving Quadrada for lower dice later.
+            val += 2.8;
+          } else if (count <= 2 && ctx.remainingTurns >= 4) {
+            // Early/mid game: avoid burning a 2nd-column cell with only 1-2 dice
+            // when 1st-column escape slots are still open.
+            val -= 0.6;
+          }
+        } else if (cat == BozoCategory.general && pts == 0) {
+          // Opponent-aware General cutting ("torar o General"):
+          if (ctx.opponentScoredGeneral || ctx.needsGeneralToCatchUp) {
+            // Opponent has General (40) or Xômano truly needs General to catch up
+            val -= 4.5;
+          } else if (ctx.opponentScratchedGeneral) {
+            // Opponent already cut General -> cutting ours is cheap vs 10 Quina / 12 Sena
+            val += 3.6;
+          } else {
+            // Neither has General -> slight Cuiabá preference to cut General over
+            // burning 10 Quina or 12 Sena once 1st-column escapes are spent
+            val += 2.8;
+          }
         }
       }
 
@@ -479,36 +581,56 @@ class _TableContext {
     required this.opponentScoredGeneral,
     required this.opponentScratchedGeneral,
     required this.needsGeneralToCatchUp,
+    required this.canChaseDeBoca,
+    required this.onlyDeBocaCanWinNow,
+    required this.botCurrentScore,
+    required this.bestOppCurrentScore,
   });
 
   factory _TableContext.from({
     required PlayerState bot,
     required int openMask,
     required List<PlayerState> opponents,
+    required bool deBocaOnAnyFullCupRoll,
   }) {
     final open = bot.openCategories;
     final turnsPlayed = bot.scores.length;
     final genBit = 1 << BozoCategory.general.index;
+    final bool generalOpen = open.contains(BozoCategory.general);
+    final bool hasOpenSpecial = open.any((c) => c.isSpecial);
 
+    final double botProjected = bot.totalScore + bozoExactDpTable[openMask];
     final double botProjectedWithoutGen =
         bot.totalScore + bozoExactDpTable[openMask & ~genBit];
-    final int botMaxWithoutGen =
-        bot.totalScore + _maxRemainingWithoutGeneral(bot);
+    final int botMaxWithoutGen = bot.totalScore +
+        _maxRemaining(bot, includeGeneral: false, includeDeBocaBonus: true);
+    final int botMaxNormal = bot.totalScore +
+        _maxRemaining(bot, includeGeneral: true, includeDeBocaBonus: false);
+    final int botMaxWithDeBoca = bot.totalScore +
+        _maxRemaining(bot, includeGeneral: true, includeDeBocaBonus: true);
 
     bool oppScoredGen = false;
     bool oppAllScratchedGen = opponents.isNotEmpty;
+    bool allOppComplete = opponents.isNotEmpty;
     int bestOppCurrentScore = 0;
+    double bestOppProjected = 0.0;
     double bestOppProjectedWithoutGen = 0.0;
 
     for (final opp in opponents) {
       if (opp.totalScore > bestOppCurrentScore) {
         bestOppCurrentScore = opp.totalScore;
       }
+      if (!opp.isComplete) {
+        allOppComplete = false;
+      }
       final oppMask = BozoBot._openBitmask(opp.openCategories);
-      final oppProjected =
-          opp.totalScore + bozoExactDpTable[oppMask & ~genBit];
-      if (oppProjected > bestOppProjectedWithoutGen) {
-        bestOppProjectedWithoutGen = oppProjected;
+      final oppProjAll = opp.totalScore + bozoExactDpTable[oppMask];
+      if (oppProjAll > bestOppProjected) {
+        bestOppProjected = oppProjAll;
+      }
+      final oppProjNoGen = opp.totalScore + bozoExactDpTable[oppMask & ~genBit];
+      if (oppProjNoGen > bestOppProjectedWithoutGen) {
+        bestOppProjectedWithoutGen = oppProjNoGen;
       }
       final gen = opp.scores[BozoCategory.general];
       if (gen != null && !gen.scratched && gen.points > 0) {
@@ -529,17 +651,55 @@ class _TableContext {
         open.length <= 3 &&
         (botProjectedWithoutGen + 18.0) < bestOppProjectedWithoutGen;
 
+    // Optional rule: "de boca" on any full-cup roll.
+    // STRICTLY disabled in the first 7 rounds (turnsPlayed < 7).
+    // In rounds 8..10, only activated when winning depends on a de boca score
+    // (+5 bonus on Fu/Seguida/Quadrada or open General de boca instant victory).
+    bool canChaseDeBoca = false;
+    bool onlyDeBocaCanWinNow = false;
+
+    if (deBocaOnAnyFullCupRoll &&
+        turnsPlayed >= 7 &&
+        hasOpenSpecial &&
+        opponents.isNotEmpty) {
+      final bool deBocaCanSave =
+          botMaxWithDeBoca >= bestOppCurrentScore || generalOpen;
+      final bool normalCannotBeatOppCurrent =
+          botMaxNormal <= bestOppCurrentScore;
+
+      if (normalCannotBeatOppCurrent && deBocaCanSave) {
+        canChaseDeBoca = true;
+        onlyDeBocaCanWinNow = true;
+      } else if (!(open.length == 1 && allOppComplete)) {
+        // Opponent still has turns left, or multiple rounds left (rounds 8-10):
+        // chase de boca only when trailing clearly on projected final score.
+        final double deficitThreshold = open.length == 1 ? 4.0 : 8.0;
+        if ((botProjected + deficitThreshold) < bestOppProjected) {
+          canChaseDeBoca = true;
+        }
+      }
+    }
+
     return _TableContext(
       turnsPlayed: turnsPlayed,
       remainingTurns: open.length,
       opponentScoredGeneral: oppScoredGen,
       opponentScratchedGeneral: oppAllScratchedGen,
       needsGeneralToCatchUp: mathematicallyNeedsGen || projectedFarBehindLate,
+      canChaseDeBoca: canChaseDeBoca,
+      onlyDeBocaCanWinNow: onlyDeBocaCanWinNow,
+      botCurrentScore: bot.totalScore,
+      bestOppCurrentScore: bestOppCurrentScore,
     );
   }
 
-  static int _maxRemainingWithoutGeneral(PlayerState player) {
+  static int _maxRemaining(
+    PlayerState player, {
+    required bool includeGeneral,
+    required bool includeDeBocaBonus,
+  }) {
     int sum = 0;
+    final bonus = includeDeBocaBonus ? 5 : 0;
     for (final cat in player.openCategories) {
       switch (cat) {
         case BozoCategory.as_:
@@ -555,13 +715,13 @@ class _TableContext {
         case BozoCategory.sena:
           sum += 30;
         case BozoCategory.fu:
-          sum += 15;
+          sum += BozoRules.fuPoints + bonus;
         case BozoCategory.seguida:
-          sum += 25;
+          sum += BozoRules.seguidaPoints + bonus;
         case BozoCategory.quadrada:
-          sum += 35;
+          sum += BozoRules.quadradaPoints + bonus;
         case BozoCategory.general:
-          break;
+          if (includeGeneral) sum += BozoRules.generalPoints;
       }
     }
     return sum;
@@ -572,4 +732,8 @@ class _TableContext {
   final bool opponentScoredGeneral;
   final bool opponentScratchedGeneral;
   final bool needsGeneralToCatchUp;
+  final bool canChaseDeBoca;
+  final bool onlyDeBocaCanWinNow;
+  final int botCurrentScore;
+  final int bestOppCurrentScore;
 }

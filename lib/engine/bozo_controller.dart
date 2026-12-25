@@ -20,7 +20,11 @@ class BozoController extends ChangeNotifier {
     BozoSoundBackend? sound,
     VoiceEmbaixoBackend? voice,
     Random? random,
-  })  : _players = List<PlayerState>.from(players),
+  })  : assert(
+          mode != GameMode.doubles || players.every((p) => !p.isBot),
+          'Doubles mode does not allow bot players.',
+        ),
+        _players = List<PlayerState>.from(players),
         _settings = settings,
         _sound = sound ?? BozoSoundService(enabled: settings.soundEnabled),
         _voice = voice ?? VoiceEmbaixoService(),
@@ -39,7 +43,10 @@ class BozoController extends ChangeNotifier {
 
   BozoSettings _settings;
   int _currentPlayerIndex = 0;
+  int _currentTeamMemberIndex = 0; // 0 = 1st partner, 1 = 2nd partner (doubles)
+  ProvisionalScore? _provisionalScore;
   int _rollNumber = 0; // 0 = before first roll, 1..3 = roll count
+  bool _currentRollWasAllFiveFromCup = false;
   TurnPhase _phase = TurnPhase.readyToShake;
   List<DieState> _dice = [];
 
@@ -75,6 +82,21 @@ class BozoController extends ChangeNotifier {
   List<PlayerState> get players => List.unmodifiable(_players);
   PlayerState get currentPlayer => _players[_currentPlayerIndex];
   int get currentPlayerIndex => _currentPlayerIndex;
+  bool get isDoubles => mode == GameMode.doubles;
+  int get currentTeamMemberIndex => _currentTeamMemberIndex;
+  bool get isSecondDoublesPlayer => isDoubles && _currentTeamMemberIndex == 1;
+  ProvisionalScore? get provisionalScore => _provisionalScore;
+
+  /// Name of the individual currently rolling the dice (in doubles, the active
+  /// partner of the current team; in singles, the player's own name).
+  String get activeRollerName {
+    if (isDoubles &&
+        currentPlayer.memberNames.length > _currentTeamMemberIndex) {
+      return currentPlayer.memberNames[_currentTeamMemberIndex];
+    }
+    return currentPlayer.name;
+  }
+
   int get rollNumber => _rollNumber;
   TurnPhase get phase => _phase;
   List<DieState> get dice => List.unmodifiable(_dice);
@@ -119,19 +141,36 @@ class BozoController extends ChangeNotifier {
   /// Active faces of all 5 dice (applying Embaixo face inversion where active).
   List<int> get activeFaces => _dice.map((d) => d.activeFace).toList();
 
-  /// True if the currently revealed 1st roll is a General de boca!
+  /// True if the latest throw qualifies as "de boca" under current rule settings:
+  /// always on 1st roll, OR on any roll (1st/2nd/3rd) when all 5 dice were
+  /// shaken inside the cup and [BozoSettings.deBocaOnAnyFullCupRoll] is enabled.
+  bool get isCurrentRollDeBocaEligible => BozoRules.isDeBocaRoll(
+        rollNumber: _rollNumber,
+        allFiveFromCup: _currentRollWasAllFiveFromCup,
+        deBocaOnAnyFullCupRoll: _settings.deBocaOnAnyFullCupRoll,
+      );
+
+  /// True if the currently revealed roll is a General de boca eligible for
+  /// instant victory (requires General cell to still be open — not scored or scratched).
   bool get isCurrentRollGeneralDeBoca =>
       _phase == TurnPhase.revealed &&
       !_showingPreFlipEmbaixo &&
-      BozoRules.isGeneralDeBoca(activeFaces, rollNumber: _rollNumber);
+      BozoRules.isGeneralDeBoca(
+        activeFaces,
+        rollNumber: _rollNumber,
+        isDeBoca: isCurrentRollDeBocaEligible,
+        generalOpen: !currentPlayer.isFilled(BozoCategory.general),
+      );
 
-  /// Potential scores for the current player's open cells when dice are revealed.
+  /// Potential scores for the current player/team's open cells when dice are revealed.
   Map<BozoCategory, int> get currentScorePreviews {
     if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return const {};
     return BozoRules.previewOpenScores(
       currentPlayer,
       activeFaces,
       rollNumber: _rollNumber,
+      isDeBoca: isCurrentRollDeBocaEligible,
+      strictQuadradaExactlyFour: _settings.strictQuadradaExactlyFour,
     );
   }
 
@@ -153,10 +192,11 @@ class BozoController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _resetDiceForNewTurn() {
+  void _resetDiceForNewTurn({String? customStatus}) {
     _autoLiftTimer?.cancel();
     _embaixoFlipTimer?.cancel();
     _rollNumber = 0;
+    _currentRollWasAllFiveFromCup = false;
     _phase = TurnPhase.readyToShake;
     _embaixoActive = false;
     _embaixoTriggeredByVoice = false;
@@ -172,9 +212,12 @@ class BozoController extends ChangeNotifier {
         rolledWithEmbaixo: false,
       ),
     );
-    _statusMessage = currentPlayer.isBot
-        ? '${currentPlayer.name} está preparando o copo...'
-        : 'Vez de ${currentPlayer.name}: sacuda o copo!';
+    _statusMessage = customStatus ??
+        (currentPlayer.isBot
+            ? '${currentPlayer.name} está preparando o copo...'
+            : isDoubles
+                ? 'Vez de $activeRollerName (${currentPlayer.name} • ${_currentTeamMemberIndex + 1}º): sacuda o copo!'
+                : 'Vez de ${currentPlayer.name}: sacuda o copo!');
   }
 
   /// Begins shaking the cup. Plays looping dice-in-cup audio and starts
@@ -292,6 +335,7 @@ class BozoController extends ChangeNotifier {
     _sound.playCupSlam();
 
     _rollNumber += 1;
+    _currentRollWasAllFiveFromCup = _dice.every((die) => !die.kept);
 
     // Roll all unkept dice inside the cup (still hidden under the cup!)
     _dice = _dice.map((die) {
@@ -468,15 +512,29 @@ class BozoController extends ChangeNotifier {
         _sound.playVictory();
       }
       _statusMessage =
-          'GENERAL DE BOCA!! ${currentPlayer.name} fez 5 iguais de primeira!';
+          'GENERAL DE BOCA!! $activeRollerName fez 5 iguais de boca!';
     } else if (_rollNumber >= BozoRules.maxRollsPerTurn) {
-      _statusMessage = _embaixoActive
-          ? 'Dados já virados (Embaixo)! 3ª jogada — marque na tabela.'
-          : '3ª jogada! Escolha uma casa na tabela para marcar.';
+      if (isSecondDoublesPlayer && _provisionalScore != null) {
+        _statusMessage = _embaixoActive
+            ? 'Dados virados (Embaixo)! 3ª jogada — toque na casa laranja p/ manter ou em outra p/ trocar.'
+            : '3ª jogada de $activeRollerName! Toque na casa laranja p/ manter ou em outra p/ trocar.';
+      } else if (isDoubles && _currentTeamMemberIndex == 0) {
+        _statusMessage = _embaixoActive
+            ? 'Dados virados (Embaixo)! 3ª jogada — escolha a pontuação provisória da dupla.'
+            : '3ª jogada de $activeRollerName! Escolha a casa provisória na tabela.';
+      } else {
+        _statusMessage = _embaixoActive
+            ? 'Dados já virados (Embaixo)! 3ª jogada — marque na tabela.'
+            : '3ª jogada! Escolha uma casa na tabela para marcar.';
+      }
     } else {
+      final deBocaTag =
+          _settings.deBocaOnAnyFullCupRoll && isCurrentRollDeBocaEligible
+              ? ' (vale de boca!)'
+              : '';
       _statusMessage = _embaixoActive
-          ? 'Dados já virados (Embaixo)! Os valores na tela já são os válidos.'
-          : 'Jogada $_rollNumber/3: separe dados para guardar ou marque na tabela.';
+          ? 'Dados já virados (Embaixo)! Os valores na tela já são os válidos.$deBocaTag'
+          : 'Jogada $_rollNumber/3$deBocaTag: separe dados para guardar ou marque na tabela.';
     }
   }
 
@@ -504,7 +562,7 @@ class BozoController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Claims instant victory on a confirmed General de boca!
+  /// Claims instant victory on a confirmed General de boca (only when General is open)!
   void claimGeneralDeBocaVictory() {
     if (!isCurrentRollGeneralDeBoca) return;
     final player = currentPlayer;
@@ -516,6 +574,8 @@ class BozoController extends ChangeNotifier {
       );
     }
     _players[_currentPlayerIndex] = player.copyWith(scores: updatedScores);
+    _provisionalScore = null;
+    _currentTeamMemberIndex = 0;
     _winner = _players[_currentPlayerIndex];
     _wonByGeneralDeBoca = true;
     _isTie = false;
@@ -529,51 +589,124 @@ class BozoController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Records the current dice result into [category] for the active player.
-  /// If points == 0, marks the cell as scratched ("X").
+  /// Records the current dice result into [category] for the active player/team.
+  ///
+  /// In doubles mode:
+  /// - 1st partner submits a provisional score (even a scratch) and passes the cup
+  ///   to the 2nd partner of the same team.
+  /// - 2nd partner finalizes the round: selecting a DIFFERENT cell commits the 2nd
+  ///   partner's score/scratch (discarding the provisional); selecting the SAME
+  ///   cell as the provisional commits whichever partner got the higher score there.
   void scoreCategory(BozoCategory category) {
     if (_phase != TurnPhase.revealed || _showingPreFlipEmbaixo) return;
     final player = currentPlayer;
     if (player.isFilled(category)) return;
 
-    // General de boca instant victory check!
+    // General de boca instant victory check (only when General is still open)!
     if (isCurrentRollGeneralDeBoca && category == BozoCategory.general) {
       claimGeneralDeBocaVictory();
       return;
     }
 
+    final bool rollIsDeBoca = isCurrentRollDeBocaEligible;
     final points = BozoRules.calculateScore(
       category,
       activeFaces,
       rollNumber: _rollNumber,
+      isDeBoca: rollIsDeBoca,
+      strictQuadradaExactlyFour: _settings.strictQuadradaExactlyFour,
     );
     final bool scratched = points == 0;
-    final bool deBoca = _rollNumber == 1 &&
-        !scratched &&
-        category.isSpecial;
+    final bool deBoca = rollIsDeBoca && !scratched && category.isSpecial;
 
-    final updatedScores = Map<BozoCategory, ScoreEntry>.from(player.scores)
-      ..[category] = ScoreEntry(
-        points: points,
-        scratched: scratched,
-        deBoca: deBoca,
+    final currentEntry = ScoreEntry(
+      points: points,
+      scratched: scratched,
+      deBoca: deBoca,
+    );
+
+    // Doubles mode: 1st partner stores provisional entry & passes to 2nd partner
+    if (isDoubles && _currentTeamMemberIndex == 0) {
+      final firstRoller = activeRollerName;
+      _provisionalScore = ProvisionalScore(
+        category: category,
+        entry: currentEntry,
+        playerName: firstRoller,
       );
+      _currentTeamMemberIndex = 1;
+      if (scratched) {
+        _sound.playPenCross();
+      } else {
+        _sound.playPenWrite();
+      }
+      final secondRoller = activeRollerName;
+      final provSummary = scratched
+          ? 'risco (X)'
+          : '$points pts${deBoca ? ' de boca' : ''}';
+      _resetDiceForNewTurn(
+        customStatus:
+            '$firstRoller mandou $provSummary em ${category.label} (provisório). Vez de $secondRoller!',
+      );
+      notifyListeners();
+      return;
+    }
+
+    // Doubles 2nd partner OR singles: commit final score
+    ScoreEntry finalEntry = currentEntry;
+    if (isDoubles &&
+        _provisionalScore != null &&
+        _provisionalScore!.category == category) {
+      final provEntry = _provisionalScore!.entry;
+      if (provEntry.points > currentEntry.points) {
+        finalEntry = provEntry;
+      } else if (provEntry.points == currentEntry.points &&
+          provEntry.deBoca &&
+          !currentEntry.deBoca) {
+        finalEntry = provEntry;
+      }
+    }
+
+    _commitFinalScore(category, finalEntry);
+  }
+
+  /// Convenience action in doubles mode allowing the 2nd partner to confirm
+  /// the 1st partner's provisional cell directly (either before rolling or
+  /// after revealing — if revealed and the 2nd partner beat it in that same
+  /// cell, the higher score is kept).
+  void acceptProvisionalScore() {
+    if (!isSecondDoublesPlayer || _provisionalScore == null) return;
+    if (_phase == TurnPhase.revealed && !_showingPreFlipEmbaixo) {
+      scoreCategory(_provisionalScore!.category);
+      return;
+    }
+    if (_phase == TurnPhase.readyToShake) {
+      final prov = _provisionalScore!;
+      _commitFinalScore(prov.category, prov.entry);
+    }
+  }
+
+  void _commitFinalScore(BozoCategory category, ScoreEntry finalEntry) {
+    final player = currentPlayer;
+    final updatedScores = Map<BozoCategory, ScoreEntry>.from(player.scores)
+      ..[category] = finalEntry;
 
     _players[_currentPlayerIndex] = player.copyWith(scores: updatedScores);
+    _provisionalScore = null;
+    _currentTeamMemberIndex = 0;
 
-    if (scratched) {
+    if (finalEntry.scratched) {
       _sound.playPenCross();
     } else {
       _sound.playPenWrite();
     }
 
-    // Check if all players finished all 10 categories
+    // Check if all players/teams finished all 10 categories
     if (_players.every((p) => p.isComplete)) {
       _concludeMatchByPoints();
       return;
     }
 
-    // Advance to next player
+    // Advance to next player/team
     _currentPlayerIndex = (_currentPlayerIndex + 1) % _players.length;
     _resetDiceForNewTurn();
     notifyListeners();
@@ -622,6 +755,9 @@ class BozoController extends ChangeNotifier {
       _players[i] = _players[i].copyWith(scores: {});
     }
     _currentPlayerIndex = 0;
+    _currentTeamMemberIndex = 0;
+    _provisionalScore = null;
+    _currentRollWasAllFiveFromCup = false;
     _winner = null;
     _wonByGeneralDeBoca = false;
     _isTie = false;
@@ -735,6 +871,9 @@ class BozoController extends ChangeNotifier {
           dice: _dice,
           rollNumber: _rollNumber,
           opponents: opponents,
+          strictQuadradaExactlyFour: _settings.strictQuadradaExactlyFour,
+          deBocaOnAnyFullCupRoll: _settings.deBocaOnAnyFullCupRoll,
+          isCurrentRollDeBoca: isCurrentRollDeBocaEligible,
         );
 
         if (decision.shouldStopAndScore && decision.categoryToScore != null) {
@@ -750,8 +889,10 @@ class BozoController extends ChangeNotifier {
             );
           }).toList();
           _phase = TurnPhase.readyToShake;
-          _statusMessage =
-              '${currentPlayer.name} guardou ${decision.dieIdsToKeep.length} dado(s)...';
+          _statusMessage = decision.dieIdsToKeep.isEmpty &&
+                  _settings.deBocaOnAnyFullCupRoll
+              ? '${currentPlayer.name} devolveu os 5 dados ao copo (tentando de boca!)...'
+              : '${currentPlayer.name} guardou ${decision.dieIdsToKeep.length} dado(s)...';
           notifyListeners();
           _botTimer = Timer(const Duration(milliseconds: 700), _runBotStep);
         }

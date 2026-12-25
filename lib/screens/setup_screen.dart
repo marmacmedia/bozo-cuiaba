@@ -20,6 +20,8 @@ class _SetupScreenState extends State<SetupScreen> {
   GameMode _mode = GameMode.playerVsBot;
   int _playerCount = 2;
   EmbaixoInputMode _embaixoMode = EmbaixoInputMode.voiceAndButton;
+  bool _strictQuadradaExactlyFour = false;
+  bool _deBocaOnAnyFullCupRoll = false;
 
   static const List<String> _defaultInitials = ['M', 'A', 'J', 'C'];
 
@@ -31,6 +33,18 @@ class _SetupScreenState extends State<SetupScreen> {
   ];
 
   final List<TextEditingController> _nameCtrls = [
+    TextEditingController(),
+    TextEditingController(),
+    TextEditingController(),
+    TextEditingController(),
+  ];
+
+  // Doubles mode: 2 human teams (no bot), each with optional team name + 2 partner names
+  final List<TextEditingController> _teamNameCtrls = [
+    TextEditingController(),
+    TextEditingController(),
+  ];
+  final List<TextEditingController> _doublesMemberCtrls = [
     TextEditingController(),
     TextEditingController(),
     TextEditingController(),
@@ -66,6 +80,12 @@ class _SetupScreenState extends State<SetupScreen> {
     for (final c in _nameCtrls) {
       c.dispose();
     }
+    for (final c in _teamNameCtrls) {
+      c.dispose();
+    }
+    for (final c in _doublesMemberCtrls) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -92,6 +112,22 @@ class _SetupScreenState extends State<SetupScreen> {
         initial: 'X',
         isBot: true,
       ));
+    } else if (_mode == GameMode.doubles) {
+      // Up to 2 human-only doubles teams (no bot participation)
+      for (var t = 0; t < 2; t++) {
+        final rawTeam = _teamNameCtrls[t].text.trim();
+        final teamName = rawTeam.isEmpty ? 'Dupla ${t + 1}' : rawTeam;
+        final m1Raw = _doublesMemberCtrls[t * 2].text.trim();
+        final m2Raw = _doublesMemberCtrls[t * 2 + 1].text.trim();
+        final m1 = m1Raw.isEmpty ? 'Jog. ${t * 2 + 1}' : m1Raw;
+        final m2 = m2Raw.isEmpty ? 'Jog. ${t * 2 + 2}' : m2Raw;
+        players.add(PlayerState(
+          id: 'team_${t + 1}',
+          name: teamName,
+          initial: _cleanInitial(teamName, 'D${t + 1}'),
+          memberNames: [m1, m2],
+        ));
+      }
     } else {
       for (var i = 0; i < _playerCount; i++) {
         final rawName = _nameCtrls[i].text.trim();
@@ -117,6 +153,8 @@ class _SetupScreenState extends State<SetupScreen> {
           mode: _mode,
           initialSettings: BozoSettings(
             embaixoInputMode: _embaixoMode,
+            strictQuadradaExactlyFour: _strictQuadradaExactlyFour,
+            deBocaOnAnyFullCupRoll: _deBocaOnAnyFullCupRoll,
           ),
         ),
       ),
@@ -131,8 +169,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final activeSlots =
-        _mode == GameMode.playerVsBot ? 1 : _playerCount;
+    final activeSlots = _mode == GameMode.playerVsBot ? 1 : _playerCount;
 
     return Scaffold(
       body: PaperBackground(
@@ -167,7 +204,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
                 const SizedBox(height: 22),
 
-                // Game mode selector: Player x Bot vs Player x Player
+                // Game mode selector: Player x Bot, Player x Player, or Doubles (human-only)
                 Text(
                   'Modo de jogo',
                   style: PenTheme.handwriting(
@@ -198,6 +235,14 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                PenButton(
+                  label: 'Duplas (2 duplas • só humanos)',
+                  icon: Icons.groups_outlined,
+                  compact: true,
+                  filled: _mode == GameMode.doubles,
+                  onTap: () => setState(() => _mode = GameMode.doubles),
+                ),
 
                 if (_mode == GameMode.playerVsPlayer) ...[
                   const SizedBox(height: 14),
@@ -223,92 +268,221 @@ class _SetupScreenState extends State<SetupScreen> {
 
                 const SizedBox(height: 18),
 
-                // Player names (displayed above each `#` grid, up to 7 chars + ellipsis)
-                Text(
-                  'Jogadores na tabela',
-                  style: PenTheme.handwriting(
-                    size: 20,
-                    weight: FontWeight.w700,
+                if (_mode == GameMode.doubles) ...[
+                  Text(
+                    'Duplas na tabela',
+                    style: PenTheme.handwriting(
+                      size: 20,
+                      weight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                for (var i = 0; i < activeSlots; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 62,
-                          child: TextField(
-                            controller: _initialCtrls[i],
-                            onChanged: (v) => _onInitialChanged(i, v),
-                            maxLength: 2,
-                            textAlign: TextAlign.center,
-                            textCapitalization: TextCapitalization.characters,
-                            style: PenTheme.initialScript(
-                              size: 30,
-                              color: PenTheme.inkBlue,
-                            ),
-                            decoration: InputDecoration(
-                              counterText: '',
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 6,
-                                horizontal: 6,
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                  color: PenTheme.inkBlue,
-                                  width: 1.6,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                  color: PenTheme.inkBlueDark,
-                                  width: 2.2,
-                                ),
-                              ),
-                            ),
-                          ),
+                  const SizedBox(height: 8),
+                  for (var t = 0; t < 2; t++)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: PenTheme.inkBlue.withValues(alpha: 0.4),
+                          width: 1.4,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _nameCtrls[i],
-                            onChanged: (v) => _onNameChanged(i, v),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _teamNameCtrls[t],
                             textCapitalization: TextCapitalization.words,
-                            style: PenTheme.handwriting(size: 19),
+                            style: PenTheme.handwriting(
+                              size: 19,
+                              weight: FontWeight.w700,
+                            ),
                             decoration: InputDecoration(
-                              hintText: 'Nome do jogador ${i + 1}',
+                              hintText: 'Nome da Dupla ${t + 1} (opcional)',
                               hintStyle: PenTheme.handwriting(
                                 size: 17,
                                 color: PenTheme.inkBlueGhost,
                               ),
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
+                                horizontal: 8,
+                                vertical: 8,
                               ),
                               enabledBorder: const UnderlineInputBorder(
                                 borderSide: BorderSide(
                                   color: PenTheme.inkBlueSoft,
-                                  width: 1.5,
+                                  width: 1.4,
                                 ),
                               ),
                               focusedBorder: const UnderlineInputBorder(
                                 borderSide: BorderSide(
                                   color: PenTheme.inkBlue,
-                                  width: 2.2,
+                                  width: 2.0,
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _doublesMemberCtrls[t * 2],
+                                  textCapitalization: TextCapitalization.words,
+                                  style: PenTheme.handwriting(size: 17),
+                                  decoration: InputDecoration(
+                                    hintText: '1º jogador (Jog. ${t * 2 + 1})',
+                                    hintStyle: PenTheme.handwriting(
+                                      size: 15,
+                                      color: PenTheme.inkBlueGhost,
+                                    ),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 8,
+                                    ),
+                                    enabledBorder: const UnderlineInputBorder(
+                                      borderSide: BorderSide(
+                                        color: PenTheme.inkBlueGhost,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                    focusedBorder: const UnderlineInputBorder(
+                                      borderSide: BorderSide(
+                                        color: PenTheme.inkBlue,
+                                        width: 1.8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _doublesMemberCtrls[t * 2 + 1],
+                                  textCapitalization: TextCapitalization.words,
+                                  style: PenTheme.handwriting(size: 17),
+                                  decoration: InputDecoration(
+                                    hintText: '2º jogador (Jog. ${t * 2 + 2})',
+                                    hintStyle: PenTheme.handwriting(
+                                      size: 15,
+                                      color: PenTheme.inkBlueGhost,
+                                    ),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 8,
+                                    ),
+                                    enabledBorder: const UnderlineInputBorder(
+                                      borderSide: BorderSide(
+                                        color: PenTheme.inkBlueGhost,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                    focusedBorder: const UnderlineInputBorder(
+                                      borderSide: BorderSide(
+                                        color: PenTheme.inkBlue,
+                                        width: 1.8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                ] else ...[
+                  // Player names (displayed above each `#` grid, up to 7 chars + ellipsis)
+                  Text(
+                    'Jogadores na tabela',
+                    style: PenTheme.handwriting(
+                      size: 20,
+                      weight: FontWeight.w700,
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  for (var i = 0; i < activeSlots; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 62,
+                            child: TextField(
+                              controller: _initialCtrls[i],
+                              onChanged: (v) => _onInitialChanged(i, v),
+                              maxLength: 2,
+                              textAlign: TextAlign.center,
+                              textCapitalization: TextCapitalization.characters,
+                              style: PenTheme.initialScript(
+                                size: 30,
+                                color: PenTheme.inkBlue,
+                              ),
+                              decoration: InputDecoration(
+                                counterText: '',
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 6,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(
+                                    color: PenTheme.inkBlue,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(
+                                    color: PenTheme.inkBlueDark,
+                                    width: 2.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _nameCtrls[i],
+                              onChanged: (v) => _onNameChanged(i, v),
+                              textCapitalization: TextCapitalization.words,
+                              style: PenTheme.handwriting(size: 19),
+                              decoration: InputDecoration(
+                                hintText: 'Nome do jogador ${i + 1}',
+                                hintStyle: PenTheme.handwriting(
+                                  size: 17,
+                                  color: PenTheme.inkBlueGhost,
+                                ),
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                enabledBorder: const UnderlineInputBorder(
+                                  borderSide: BorderSide(
+                                    color: PenTheme.inkBlueSoft,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                focusedBorder: const UnderlineInputBorder(
+                                  borderSide: BorderSide(
+                                    color: PenTheme.inkBlue,
+                                    width: 2.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
 
                 const SizedBox(height: 12),
 
@@ -352,7 +526,80 @@ class _SetupScreenState extends State<SetupScreen> {
                   ],
                 ),
 
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
+
+                // Optional house rules (apply to individual & doubles matches)
+                Text(
+                  'Regras opcionais',
+                  style: PenTheme.handwriting(
+                    size: 20,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Material(
+                  color: Colors.white.withValues(alpha: 0.68),
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: PenTheme.inkBlue.withValues(alpha: 0.35),
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        dense: true,
+                        activeThumbColor: PenTheme.inkBlue,
+                        title: Text(
+                          'Quadrada só com 4 faces iguais',
+                          style: PenTheme.handwriting(
+                            size: 17,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '5 iguais não valem Quadrada (pode devolver 1 dado ao copo)',
+                          style: PenTheme.handwriting(
+                            size: 13,
+                            color: PenTheme.inkBlueSoft,
+                          ),
+                        ),
+                        value: _strictQuadradaExactlyFour,
+                        onChanged: (v) =>
+                            setState(() => _strictQuadradaExactlyFour = v),
+                      ),
+                      Divider(
+                        height: 1,
+                        color: PenTheme.inkBlue.withValues(alpha: 0.16),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        activeThumbColor: PenTheme.inkBlue,
+                        title: Text(
+                          '"De boca" em qualquer jogada',
+                          style: PenTheme.handwriting(
+                            size: 17,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Vale de boca (1ª, 2ª ou 3ª) com os 5 dados no copo',
+                          style: PenTheme.handwriting(
+                            size: 13,
+                            color: PenTheme.inkBlueSoft,
+                          ),
+                        ),
+                        value: _deBocaOnAnyFullCupRoll,
+                        onChanged: (v) =>
+                            setState(() => _deBocaOnAnyFullCupRoll = v),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
 
                 // Quick Cuiabá short-scoring reference card
                 Container(
@@ -379,8 +626,9 @@ class _SetupScreenState extends State<SetupScreen> {
                       Text(
                         '• Às a Sena: soma dos dados iguais\n'
                         '• Fu: 10 (15 de boca)  • Seguida: 20 (25 de boca)\n'
-                        '• Quadrada: 30 (35 de boca)  • General: 40\n'
-                        '• General de boca (1ª jogada): vence na hora!',
+                        '• Quadrada${_strictQuadradaExactlyFour ? ' (só 4 iguais)' : ''}: 30 (35 de boca)  • General: 40\n'
+                        '• General de boca (se General aberto): vence na hora!'
+                        '${_deBocaOnAnyFullCupRoll ? '\n• De boca: vale em qualquer jogada com os 5 dados no copo' : ''}',
                         style: PenTheme.handwriting(
                           size: 15,
                           color: PenTheme.inkBlueDark.withValues(alpha: 0.85),

@@ -60,10 +60,16 @@ class BozoRules {
     return low || high;
   }
 
-  /// True if at least 4 dice show the same face.
-  static bool isQuadrada(List<int> faces) {
+  /// True if the roll qualifies as Quadrada.
+  /// By default (`strictExactlyFour == false`), 4 or 5 identical faces qualify.
+  /// When `strictExactlyFour == true`, ONLY exactly 4 identical faces qualify
+  /// (5 identical faces do NOT count as Quadrada).
+  static bool isQuadrada(List<int> faces, {bool strictExactlyFour = false}) {
     if (faces.length != 5) return false;
-    return countFaces(faces).values.any((c) => c >= 4);
+    final counts = countFaces(faces).values;
+    return strictExactlyFour
+        ? counts.any((c) => c == 4)
+        : counts.any((c) => c >= 4);
   }
 
   /// True if all 5 dice show the exact same face (General).
@@ -72,10 +78,34 @@ class BozoRules {
     return countFaces(faces).values.any((c) => c == 5);
   }
 
-  /// True if the roll is a "General de boca" (5 identical dice on the 1st roll).
-  /// Under Cuiabá rules, this immediately wins the match!
-  static bool isGeneralDeBoca(List<int> faces, {required int rollNumber}) {
-    return rollNumber == 1 && isGeneral(faces);
+  /// True if a roll qualifies as "de boca":
+  /// - Classic rule (`deBocaOnAnyFullCupRoll == false`): 1st roll only.
+  /// - Extended rule (`deBocaOnAnyFullCupRoll == true`): any roll (1st, 2nd, or 3rd)
+  ///   where all 5 dice were shaken inside the cup (`allFiveFromCup == true`).
+  static bool isDeBocaRoll({
+    required int rollNumber,
+    bool allFiveFromCup = false,
+    bool deBocaOnAnyFullCupRoll = false,
+  }) {
+    if (rollNumber < 1) return false;
+    if (deBocaOnAnyFullCupRoll) {
+      return allFiveFromCup;
+    }
+    return rollNumber == 1;
+  }
+
+  /// True if the roll is a "General de boca" eligible for instant victory!
+  /// IMPORTANT: Only counts for automatic victory when [generalOpen] is true
+  /// (i.e. General has neither been scored nor scratched yet).
+  static bool isGeneralDeBoca(
+    List<int> faces, {
+    required int rollNumber,
+    bool? isDeBoca,
+    bool generalOpen = true,
+  }) {
+    if (!generalOpen) return false;
+    final bool deBoca = isDeBoca ?? (rollNumber == 1);
+    return deBoca && isGeneral(faces);
   }
 
   /// Computes the points earned for [category] given [faces] and [rollNumber].
@@ -84,9 +114,11 @@ class BozoRules {
     BozoCategory category,
     List<int> faces, {
     required int rollNumber,
+    bool? isDeBoca,
+    bool strictQuadradaExactlyFour = false,
   }) {
     if (faces.length != 5) return 0;
-    final bool deBoca = rollNumber == 1;
+    final bool deBoca = isDeBoca ?? (rollNumber == 1);
 
     switch (category) {
       case BozoCategory.as_:
@@ -107,7 +139,9 @@ class BozoRules {
         return deBoca ? seguidaDeBocaPoints : seguidaPoints;
 
       case BozoCategory.quadrada:
-        if (!isQuadrada(faces)) return 0;
+        if (!isQuadrada(faces, strictExactlyFour: strictQuadradaExactlyFour)) {
+          return 0;
+        }
         return deBoca ? quadradaDeBocaPoints : quadradaPoints;
 
       case BozoCategory.general:
@@ -121,10 +155,18 @@ class BozoRules {
     PlayerState player,
     List<int> faces, {
     required int rollNumber,
+    bool? isDeBoca,
+    bool strictQuadradaExactlyFour = false,
   }) {
     final result = <BozoCategory, int>{};
     for (final cat in player.openCategories) {
-      result[cat] = calculateScore(cat, faces, rollNumber: rollNumber);
+      result[cat] = calculateScore(
+        cat,
+        faces,
+        rollNumber: rollNumber,
+        isDeBoca: isDeBoca,
+        strictQuadradaExactlyFour: strictQuadradaExactlyFour,
+      );
     }
     return result;
   }

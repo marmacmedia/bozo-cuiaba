@@ -17,6 +17,7 @@ class PenTheme {
 
   // Semantic accents (subtle, ink-like)
   static const Color inkAlert = Color(0xFFB83227); // Red pen for warnings / undo
+  static const Color inkProvisional = Color(0xFFD95B00); // Orange pen for doubles provisional score
   static const Color inkGold = Color(0xFFB57C14); // Highlight for "de boca" / General
   static const Color tableFelt = Color(0xFFEAE5D9); // Warm tabletop mat under realistic dice
 

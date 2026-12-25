@@ -26,6 +26,7 @@ class PenScorecardGrid extends StatelessWidget {
     required this.isActiveTurn,
     required this.showHints,
     this.scorePreviews = const {},
+    this.provisionalScore,
     this.onCategoryTap,
   });
 
@@ -34,6 +35,7 @@ class PenScorecardGrid extends StatelessWidget {
   final bool isActiveTurn;
   final bool showHints;
   final Map<BozoCategory, int> scorePreviews;
+  final ProvisionalScore? provisionalScore;
   final void Function(BozoCategory category)? onCategoryTap;
 
   @override
@@ -78,6 +80,10 @@ class PenScorecardGrid extends StatelessWidget {
                         child: _ScoreCell(
                           category: category,
                           entry: player.scores[category],
+                          provisionalEntry:
+                              provisionalScore?.category == category
+                                  ? provisionalScore!.entry
+                                  : null,
                           previewPoints: canInteract
                               ? scorePreviews[category]
                               : null,
@@ -176,6 +182,7 @@ class _ScoreCell extends StatelessWidget {
   const _ScoreCell({
     required this.category,
     required this.entry,
+    this.provisionalEntry,
     required this.previewPoints,
     required this.showHint,
     required this.canTap,
@@ -184,6 +191,7 @@ class _ScoreCell extends StatelessWidget {
 
   final BozoCategory category;
   final ScoreEntry? entry;
+  final ScoreEntry? provisionalEntry;
   final int? previewPoints;
   final bool showHint;
   final bool canTap;
@@ -191,30 +199,45 @@ class _ScoreCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isProvisional = entry == null && provisionalEntry != null;
+    final bool beatsProvisional = isProvisional &&
+        previewPoints != null &&
+        previewPoints! > provisionalEntry!.points;
     final bool hasPositivePreview =
-        entry == null && previewPoints != null && previewPoints! > 0;
+        entry == null && !isProvisional && previewPoints != null && previewPoints! > 0;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: canTap ? onTap : null,
         borderRadius: BorderRadius.circular(8),
-        splashColor: PenTheme.inkBlueTint,
+        splashColor: isProvisional
+            ? PenTheme.inkProvisional.withValues(alpha: 0.18)
+            : PenTheme.inkBlueTint,
         child: Container(
           margin: const EdgeInsets.all(2.5),
-          decoration: hasPositivePreview
+          decoration: isProvisional
               ? BoxDecoration(
-                  color: PenTheme.inkBlue.withValues(alpha: 0.08),
+                  color: PenTheme.inkProvisional.withValues(alpha: 0.13),
                   borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: PenTheme.inkProvisional.withValues(alpha: 0.72),
+                    width: 1.4,
+                  ),
                 )
-              : null,
+              : hasPositivePreview
+                  ? BoxDecoration(
+                      color: PenTheme.inkBlue.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    )
+                  : null,
           child: Stack(
             alignment: Alignment.center,
             children: [
               // Subtle category hint in corner/center when empty
               if (showHint && entry == null)
                 Align(
-                  alignment: hasPositivePreview
+                  alignment: (hasPositivePreview || isProvisional)
                       ? Alignment.topLeft
                       : Alignment.center,
                   child: Padding(
@@ -222,16 +245,78 @@ class _ScoreCell extends StatelessWidget {
                     child: Text(
                       category.shortHint,
                       style: PenTheme.handwriting(
-                        size: hasPositivePreview ? 11 : 14,
+                        size: (hasPositivePreview || isProvisional) ? 10 : 14,
                         weight: FontWeight.w500,
-                        color: PenTheme.inkBlueGhost,
+                        color: isProvisional
+                            ? PenTheme.inkProvisional.withValues(alpha: 0.55)
+                            : PenTheme.inkBlueGhost,
                         height: 1.0,
                       ),
                     ),
                   ),
                 ),
 
-              // Filled score or hand-drawn X
+              // Provisional doubles score (orange pen) from 1st partner
+              if (isProvisional)
+                provisionalEntry!.scratched
+                    ? CustomPaint(
+                        size: const Size(26, 26),
+                        painter: _HandDrawnXPainter(
+                          seed: category.index * 13 + 7,
+                          color: PenTheme.inkProvisional,
+                        ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${provisionalEntry!.points}',
+                            style: PenTheme.handwriting(
+                              size: 21,
+                              weight: FontWeight.w700,
+                              color: PenTheme.inkProvisional,
+                              height: 1.0,
+                            ),
+                          ),
+                          if (provisionalEntry!.deBoca)
+                            Text(
+                              '★',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: PenTheme.inkProvisional,
+                                height: 1.0,
+                              ),
+                            ),
+                        ],
+                      ),
+
+              // If 2nd partner beats the provisional score in this same cell, show upgrade hint!
+              if (beatsProvisional)
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: PenTheme.paperWhite.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '→$previewPoints',
+                      style: PenTheme.handwriting(
+                        size: 11,
+                        weight: FontWeight.w700,
+                        color: PenTheme.inkBlue,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Permanent filled score or hand-drawn X (blue pen)
               if (entry != null)
                 entry!.scratched
                     ? CustomPaint(
@@ -382,8 +467,9 @@ class _ScorecardGridLinesPainter extends CustomPainter {
 }
 
 class _HandDrawnXPainter extends CustomPainter {
-  _HandDrawnXPainter({required this.seed});
+  _HandDrawnXPainter({required this.seed, this.color});
   final int seed;
+  final Color? color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -391,7 +477,7 @@ class _HandDrawnXPainter extends CustomPainter {
     double j() => (rng.nextDouble() - 0.5) * 2.4;
 
     final paint = Paint()
-      ..color = PenTheme.inkBlue.withValues(alpha: 0.78)
+      ..color = color ?? PenTheme.inkBlue.withValues(alpha: 0.78)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.round;
@@ -418,7 +504,7 @@ class _HandDrawnXPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _HandDrawnXPainter oldDelegate) =>
-      oldDelegate.seed != seed;
+      oldDelegate.seed != seed || oldDelegate.color != color;
 }
 
 class _ActiveUnderlinePainter extends CustomPainter {
